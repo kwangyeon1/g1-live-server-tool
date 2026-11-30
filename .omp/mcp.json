@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "g1build": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--script", "build.py"],
+      "timeout": 2400000
+    }
+  }
+}
