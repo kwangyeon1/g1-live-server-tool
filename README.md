@@ -11,22 +11,43 @@ git clone https://github.com/kwangyeon1/g1-live-server-tool.git
 cd g1-live-server-tool
 docker info --format '{{.OSType}}'   # linux
 docker buildx version
+uv run --script build.py start --help
 ```
 
-## 로컬 폴더 빌드 및 실행
+## 빠른 시작: 개발용 설정으로 빌드하고 실행하기
+
+PowerShell에서 **도구의 `build.py`가 있는 폴더**로 이동한다. 아래는 소스와 교체 설정이 서로 다른 폴더에 있는 예시다. 실제 개발 경로로 바꿔 사용한다.
 
 ```powershell
-$repo = 'C:\workspace\deploy2_daemon_bms\e-commerce-daemon'
+$repo = 'C:\workspace\daemon_bms_develop_masked\e-commerce-daemon'
+$overlay = Join-Path $HOME 'Desktop\dev\harness\omp-process\daemonConfigDir'
 
-# 현재 로컬 소스와 설정으로 빌드한 뒤 실행
-$run = uv run --script build.py start --repo "$repo" | ConvertFrom-Json
+$run = uv run --script build.py start --repo "$repo" --overlay-dir "$overlay" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '기동 실패: 위 오류 메시지를 확인하세요.' }
+$run | Select-Object container, state, base_url, log
 
-# 레시피만 변경. COPY와 bind mount의 소스 기준은 여전히 $repo.
-uv run --script build.py build --repo "$repo" -f .\Dockerfile
+# 대안: 서버를 띄우지 않고 같은 설정으로 JAR만 생성
+uv run --script build.py build --repo "$repo" --overlay-dir "$overlay"
+
+# 프로젝트 자체 Dockerfile을 사용하려는 경우에만 명시
+uv run --script build.py build --repo "$repo" -f "$repo\Dockerfile"
 ```
 
-- `--repo`에는 로컬 디렉터리만 지정한다. `-f/--file`을 생략하면 `<repo>/Dockerfile`, 없으면 동봉된 `Dockerfile`을 사용한다. `-f` 상대 경로는 명령을 실행한 폴더 기준이다. 레시피를 선택해도 Docker 컨텍스트는 바뀌지 않는다.
-- 저장한 미커밋·미추적 파일도 컨텍스트에 포함될 수 있다. 빌드에서 사용할 설정은 로컬 소스 폴더 안에서 준비한다. `.git/`, `.gradle/`, `build/`, `install/`, `src/test/`, 개인 키 등 불필요하거나 민감한 입력은 소스 폴더의 `.dockerignore`로 제외한다. `.gitignore`는 Docker에 적용되지 않는다.
+**이전 명령에서 바꿀 점:** `--git-build`는 제거되었다. `start --git-build --repo ... --overlay-dir ...`가 아니라 `start --repo ... --overlay-dir ...`로 실행한다. 별도 설정이 없으면 `--overlay-dir`도 생략한다. `Invalid arguments`가 보이면 같은 폴더에서 `uv run --script build.py start --help`로 사용 가능한 옵션을 확인한다.
+
+### 오버레이 폴더 배치 예시
+
+```text
+daemonConfigDir/
+└── src/main/resources/application.yml
+```
+
+폴더 안의 **상대 경로가 대상 경로**다. 위 파일은 기본 소스의 `src/main/resources/application.yml` 자리를 덮는다. 파일을 `daemonConfigDir/application.yml`에 두면 빌드 루트에 추가될 뿐, 하위 리소스를 교체하지 않는다. 변경한 설정을 반영하려면 다시 빌드해야 한다.
+
+- `--repo`는 기본 빌드 컨텍스트다. 레시피는 **항상 도구에 동봉된 Dockerfile이 기본**이며, repo에 Dockerfile이 있어도 자동으로 사용하지 않는다. `-f/--file`은 레시피만 바꾼다. 옵션의 상대 경로는 명령을 실행한 폴더 기준이다.
+- `--overlay-dir`로 지정한 폴더는 Buildx의 `overrides` 컨텍스트가 된다. 동봉 Dockerfile은 repo를 `/work/`로 복사한 뒤 `COPY --from=overrides --chown=10001:10001 / /work/`를 실행한다. 예를 들어 `C:\local\configPath\src\main\resources\application.yml`은 빌드 안의 `/work/src/main/resources/application.yml`을 교체한다. 새 파일은 추가되고 나머지는 유지된다. 옵션을 생략하면 빈 컨텍스트를 전달한다. 호스트 원본이나 실행 컨테이너의 마운트는 바뀌지 않는다.
+- 오버레이에는 교체·추가할 파일만 둔다. 빌드 스크립트도 같은 경로이면 덮어쓰며, 복사한 파일은 빌드 캐시나 JAR에 남을 수 있다. `-f`로 선택한 Dockerfile은 `overrides`를 직접 참조해야 적용된다.
+- 기본 컨텍스트에는 미커밋·미추적 파일도 포함될 수 있다. `.git/`, `.gradle/`, `build/`, `install/`, `src/test/`, 개인 키 등 불필요하거나 민감한 입력은 소스 폴더의 `.dockerignore`로 제외한다. `.gitignore`는 Docker에 적용되지 않는다.
 - **출력 계약:** 동봉된 로컬 레시피는 JDK 11에서 소스 폴더의 `gradlew clean bootJar`를 실행한다. 다른 Dockerfile을 선택하면 최종 단계가 루트에 실행 가능한 JAR 하나를 내보내야 한다(예: `FROM scratch` 다음 `COPY --from=builder /work/build/libs/*.jar /`). 일반 서버 이미지를 `docker run`하는 모드가 아니다.
 - `build`는 JAR만 내보내고, `start`는 그 JAR를 Java 11 컨테이너로 한 번 실행한다. 앱 종류를 판별하거나 HTTP 응답을 기다리지 않는다. 빌드 결과에는 `jars`와 `log`가 있다.
 
@@ -39,9 +60,15 @@ CLI `start`가 출력한 JSON은 해당 실행의 `artifacts/<실행 ID>/start.t
 ```powershell
 $run.container
 docker logs --tail 100 $run.container
+
+# HTTP를 제공하는 앱에서만 실행. /health는 예시이므로 실제 경로로 변경한다.
 uv run --script build.py api --container "$($run.container)" --path '/health?detail=1'
+
+# 종료하려는 컨테이너 이름을 확인한 뒤 실행한다.
 uv run --script build.py stop --container "$($run.container)"
 ```
+
+새 PowerShell에서 `$run`이 없으면 해당 실행의 `start.txt`에서 결과를 복원한다: `$run = Get-Content -Raw -Encoding UTF8 '.\artifacts\<실행 ID>\start.txt' | ConvertFrom-Json`. HTTP 리스너가 없는 데몬은 API 호출을 건너뛰고 컨테이너 상태와 앱 로그를 확인한다.
 
 이름은 CLI의 경우 `<repo폴더>-local-<UTC날짜시각>-<고유값>`, MCP는 `<repo폴더>-mcp-[세션ID-]<고유값>`이다. 같은 repo와 세션에서 재호출해도 별도 컨테이너가 생긴다. 이름 조각은 소문자 영숫자와 하이픈으로 정리한다. repo 경로나 도구 폴더로 대상을 자동 선택하지 않는다. 매 호출의 반환 이름을 보관한다.
 
@@ -61,7 +88,7 @@ omp -p "컨테이너 <반환된 이름>의 /health 경로를 GET하고 HTTP 상�
 omp -p "컨테이너 <반환된 이름>만 종료해줘"
 ```
 
-`build_g1server` 및 `start_g1server`의 입력 예시는 `{"repo":"D:/work/g1server"}`이다. Dockerfile을 지정하려면 `dockerfile`을 추가한다. `start_g1server`의 선택 인수 `session_id`는 클라이언트가 제공하는 공개 가능한 식별 문자열이다. 생략하면 이름에서 세션 부분만 빠진다. `call_g1server_api`에는 `{"container":"<반환 이름>","path":"/health"}`, `stop_g1server`에는 `{"container":"<반환 이름>"}`를 보낸다.
+`build_g1server`와 `start_g1server` 모두 `{"repo":"D:/work/g1server"}`를 받는다. 외부 폴더가 있을 때만 `"overlay_dir":"C:/local/configPath"`를 추가한다. 기본이 아닌 Dockerfile은 `dockerfile`로 지정한다. `start_g1server`의 선택 인수 `session_id`는 공개 가능한 식별 문자열이다. `call_g1server_api`에는 `{"container":"<반환 이름>","path":"/health"}`, `stop_g1server`에는 `{"container":"<반환 이름>"}`를 보낸다.
 
 ## 로컬 환경과 자격증명
 
