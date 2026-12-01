@@ -1,8 +1,9 @@
 """Export one JAR to a private per-run directory; keep compiler output local."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from local_server import DOCKER
@@ -26,13 +27,16 @@ def build_log():
         print("bootJar exported.", file=stream)
 
 
-def export_jar(context, dockerfile, run, stream):
+def export_jar(context, dockerfile, run, stream, overlay):
     if not shutil.which("docker"):
         raise RuntimeError("Docker CLI not found. Install Docker with Linux containers and Buildx.")
-    result = subprocess.run(
-        [*DOCKER, "buildx", "build", "--file", dockerfile, "--output", "type=local,dest=jar", context],
-        cwd=run, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, timeout=1800,
-    )
+    # The bundled recipe always copies from "overrides", even when there are no replacements.
+    with TemporaryDirectory() if overlay is None else nullcontext(overlay) as overrides:
+        result = subprocess.run(
+            [*DOCKER, "buildx", "build", "--file", dockerfile, "--build-context", f"overrides={overrides}",
+             "--output", "type=local,dest=jar", context],
+            cwd=run, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, timeout=1800,
+        )
     if result.returncode:
         raise RuntimeError(f"Docker Buildx failed (exit {result.returncode}).")
     jars = [str(p) for p in (run / "jar").glob("*.jar") if p.is_file() and p.stat().st_size]

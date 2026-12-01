@@ -30,33 +30,36 @@ MCP = _BuildMCP("g1build")
 
 
 @MCP.tool()
-def build_g1server(repo: str, dockerfile: str | None = None) -> dict:
-    """Build a JAR using the specified local directory as the Docker context."""
+def build_g1server(repo: str, dockerfile: str | None = None, overlay_dir: str | None = None) -> dict:
+    """Build from a local repo with the bundled Dockerfile, optionally overlaying a directory by relative path."""
     if not repo or "://" in repo:
         raise ValueError("Supply a local directory for --repo.")
     context = Path(repo).resolve()
     if not context.is_dir():
         raise ValueError("The local build context is not a directory.")
-    recipe = Path(dockerfile).resolve() if dockerfile is not None else context / "Dockerfile"
-    if dockerfile is None and not recipe.exists():
-        recipe = ROOT / "Dockerfile"
+    recipe = Path(dockerfile).resolve() if dockerfile is not None else ROOT / "Dockerfile"
     if not recipe.is_file():
         raise ValueError("The selected Dockerfile is not a regular file.")
+    overlay = None
+    if overlay_dir is not None:
+        if not overlay_dir or not (overlay := Path(overlay_dir).resolve()).is_dir():
+            raise ValueError("Supply an existing local directory for --overlay-dir.")
     with build_log() as (run, stream):
-        return export_jar(context, recipe, run, stream)
+        return export_jar(context, recipe, run, stream, overlay)
 
 
-def _start(repo, *, caller, dockerfile=None, session_id=None, not_root=False):
-    return local_server.start(lambda: build_g1server(repo, dockerfile), repo=repo, caller=caller,
+def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False):
+    return local_server.start(lambda: build_g1server(repo, dockerfile, overlay_dir), repo=repo, caller=caller,
                               session_id=session_id, not_root=not_root)
 
 
 @MCP.tool()
 def start_g1server(repo: str, not_root: bool = False, dockerfile: str | None = None,
-                   session_id: str | None = None) -> dict:
+                   session_id: str | None = None, overlay_dir: str | None = None) -> dict:
     """Build and launch without an HTTP probe. Retain the returned container name for api and stop.
     If known, supply a non-secret client session identifier for the MCP name suffix."""
-    return _start(repo, caller="mcp", session_id=session_id, not_root=not_root, dockerfile=dockerfile)
+    return _start(repo, caller="mcp", session_id=session_id, not_root=not_root,
+                  dockerfile=dockerfile, overlay_dir=overlay_dir)
 
 
 @MCP.tool()
@@ -84,7 +87,8 @@ def _cli():
     for name in ("build", "start"):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--repo", required=True, help="Local directory to use as the Docker build context")
-        command.add_argument("-f", "--file", dest="dockerfile", help="Local build recipe (default: repo Dockerfile, then tool Dockerfile)")
+        command.add_argument("-f", "--file", dest="dockerfile", help="Use this Dockerfile instead of the bundled Dockerfile")
+        command.add_argument("--overlay-dir", help="Local overrides context; overlay files at matching repo-relative paths during build")
         if name == "start":
             command.add_argument("--not-root", action="store_true", help="Run the server as UID/GID 10001 instead of container root")
     api = commands.add_parser("api")
