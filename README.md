@@ -2,35 +2,95 @@
 
 `--repo`로 지정한 **현재 로컬 폴더**를 그대로 Docker 빌드 컨텍스트로 사용한다. Git 저장소일 필요는 없다.
 
-## 처음 한 번
+## 빠른 시작: 개발용 설정으로 빌드하고 실행하기
 
-uv와 Python 3.11 이상(`uv python install 3.11`), 로컬 Docker Engine과 Buildx를 준비한다. 아래 예시처럼 도구를 복제할 때는 Git이 필요하지만 빌드 도구 자체는 Git을 실행하지 않는다. Windows에서는 Docker Desktop을 Linux 컨테이너 모드로 실행한다. OMP는 자연어 실행에만 필요하다.
+**빠른 실행 — 기본 Dockerfile**: 설치가 끝났다면 `build.py`가 있는 도구 폴더에서 실행한다. `start`가 빌드와 컨테이너 실행을 모두 하므로 `build`를 먼저 실행하지 않는다. 경로는 자신의 개발 환경에 맞게 바꾼다.
+
+**Windows (PowerShell)**
+```powershell
+$run = uv run --script build.py start --repo 'C:\workspace\daemon_bms_develop_masked\e-commerce-daemon' --overlay-dir 'C:\Users\유저이름\Desktop\dev\harness\omp-process\daemonConfigDir' | ConvertFrom-Json
+$run
+```
+
+**Linux (Bash)**
+
+```bash
+uv run --script build.py start --repo "$HOME/work/e-commerce-daemon" --overlay-dir "$HOME/work/daemonConfigDir"
+```
+
+### 처음 한 번: 필수 도구 설치
+
+Python 3.11은 `uv`로 설치한다. Java와 Gradle은 Docker 빌드에서 사용하므로 호스트에 별도로 설치하지 않는다. Git은 이 도구를 복제할 때만 필요하며, OMP는 자연어로 실행할 때만 필요하다.
+
+#### Windows (PowerShell)
 
 ```powershell
-git clone https://github.com/kwangyeon1/g1-live-server-tool.git
-cd g1-live-server-tool
+winget install --id Git.Git --exact --source winget
+winget install --id astral-sh.uv --exact --source winget
+winget install --id Docker.DockerDesktop --exact --source winget
+```
+
+Docker Desktop에서 WSL 2를 요구하면 [WSL 2 설치 안내](https://docs.docker.com/desktop/features/wsl/#prerequisites)를 따른다. 시작 메뉴에서 Docker Desktop을 열고 **Linux 컨테이너 모드**로 기동한 뒤 새 PowerShell을 연다.
+
+```powershell
+uv python install 3.11
 docker info --format '{{.OSType}}'   # linux
 docker buildx version
+git clone https://github.com/kwangyeon1/g1-live-server-tool.git
+cd g1-live-server-tool
 uv run --script build.py start --help
 ```
 
-## 빠른 시작: 개발용 설정으로 빌드하고 실행하기
+#### Linux (Ubuntu 예시)
 
-PowerShell에서 **도구의 `build.py`가 있는 폴더**로 이동한다. 아래는 소스와 교체 설정이 서로 다른 폴더에 있는 예시다. 실제 개발 경로로 바꿔 사용한다.
+[Docker 공식 안내](https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository)대로 Docker의 APT 저장소를 등록한 다음 설치한다. 다른 배포판은 [해당 배포판용 Docker Engine 설치 안내](https://docs.docker.com/engine/install/)를 따른다.
 
+```bash
+sudo apt update
+sudo apt install git curl ca-certificates docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+sudo systemctl enable --now docker
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+이 도구를 실행할 계정은 `/var/run/docker.sock`에 접근할 수 있어야 한다. 권한이 없다면 신뢰된 계정만 [Docker 그룹 설정](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)을 적용한다. `docker` 그룹은 호스트 root에 준하는 권한을 갖는다. 설치 후 새 터미널을 열고, 그룹을 변경했다면 로그아웃 후 다시 로그인한다.
+
+```bash
+uv python install 3.11
+docker --host unix:///var/run/docker.sock info --format '{{.OSType}}'   # linux
+docker buildx version
+git clone https://github.com/kwangyeon1/g1-live-server-tool.git
+cd g1-live-server-tool
+uv run --script build.py start --help
+```
+
+### 다른 Dockerfile로 실행하기
+
+빠른 실행 대신 `start -f`로 사용할 Dockerfile을 고른다. 지정한 Dockerfile로 새로 빌드한 뒤 실행한다. Dockerfile의 최종 단계는 실행 가능한 JAR 하나를 루트에 내보내야 한다.
+
+**Windows (PowerShell)**
 ```powershell
 $repo = 'C:\workspace\daemon_bms_develop_masked\e-commerce-daemon'
-$overlay = Join-Path $HOME 'Desktop\dev\harness\omp-process\daemonConfigDir'
 
-$run = uv run --script build.py start --repo "$repo" --overlay-dir "$overlay" | ConvertFrom-Json
+$run = uv run --script build.py start --repo "$repo" -f "$repo\Dockerfile" | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw '기동 실패: 위 오류 메시지를 확인하세요.' }
 $run | Select-Object container, state, base_url, log
 
-# 대안: 서버를 띄우지 않고 같은 설정으로 JAR만 생성
-uv run --script build.py build --repo "$repo" --overlay-dir "$overlay"
+```
 
-# 프로젝트 자체 Dockerfile을 사용하려는 경우에만 명시
-uv run --script build.py build --repo "$repo" -f "$repo\Dockerfile"
+**Linux (Bash)**
+
+```bash
+repo="$HOME/work/e-commerce-daemon"
+
+uv run --script build.py start --repo "$repo" -f "$repo/Dockerfile"
+```
+
+### JAR만 빌드하기
+
+컨테이너를 띄우지 않고 JAR만 필요할 때 `start` 대신 `build`를 사용한다. Windows와 Linux에서 명령은 같고 경로만 바꾼다. 외부 설정을 적용할 경우 `--overlay-dir`를 붙인다.
+
+```text
+uv run --script build.py build --repo "<소스 폴더 경로>"
 ```
 
 ### 오버레이 폴더 배치 예시
