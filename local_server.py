@@ -1,18 +1,14 @@
-"""Run the executable JAR on the local Docker engine; never accept arbitrary URLs."""
-import hashlib
-from http.client import HTTPConnection, RemoteDisconnected
-import json
+"""Run named JAR containers; manual HTTP requests stay on the selected loopback port."""
+from datetime import datetime, timezone
+from http.client import HTTPConnection, HTTPException
 import os
 from pathlib import Path
 import re
 import subprocess
-import time
+from urllib.parse import urlsplit
+from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parent
-OWNER = hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
-NAME = f"g1server-local-{OWNER}"
-OWNER_LABEL = "omp.g1server.owner"
-TENANT_LABEL = "omp.g1server.tenant"
+MANAGED = "omp.g1server.managed=true"
 DOCKER = ["docker", "--host", "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"]
 
 
@@ -24,78 +20,82 @@ def engine(*args, timeout=30):
     return result.stdout.strip()
 
 
-def owned_id():
-    # Filter by workspace ownership as well as the exact name. Never stop by name alone.
-    return engine("ps", "-aq", "--no-trunc", "--filter", f"name=^/{NAME}$", "--filter", f"label={OWNER_LABEL}={OWNER}")
+def _slug(value):
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:64].rstrip("-")
 
 
-def api(container):
-    bindings = engine("port", container, "8080/tcp")
-    match = re.fullmatch(r"127\.0\.0\.1:(\d+)", bindings)
+def _container_name(repo, caller, session_id):
+    if repo.lower().startswith("https://"):
+        leaf = urlsplit(repo).path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    else:
+        leaf = Path(repo).resolve().name
+    prefix = _slug(leaf) or "repo"
+    if caller == "local":
+        suffix = "local-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    else:
+        session = _slug(session_id or "")
+        suffix = "mcp-" + session if session else "mcp"
+    return f"{prefix}-{suffix}-{uuid4().hex[:12]}"
+
+
+def _managed_id(container):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", container):
+        raise ValueError("Supply the container name returned by start.")
+    return engine("ps", "-aq", "--no-trunc", "--filter", f"name=^/{re.escape(container)}$",
+                  "--filter", f"label={MANAGED}")
+
+
+def _port(cid):
+    binding = engine("port", cid, "8080/tcp")
+    match = re.fullmatch(r"127\.0\.0\.1:(\d+)", binding)
     if not match:
-        raise RuntimeError("The container has no loopback-only HTTP port.")
-    tenant = engine("inspect", "-f", '{{index .Config.Labels "' + TENANT_LABEL + '"}}', container)
-    path = f"/{tenant}/security/getPublicKeys"
-    host_port = int(match[1]); base = f"http://127.0.0.1:{host_port}"
-    conn = HTTPConnection("127.0.0.1", host_port, timeout=5)
+        raise RuntimeError("No loopback HTTP port is published for this container.")
+    return int(match[1])
+
+
+def call_api(container, path):
+    if (not path.startswith("/") or path.startswith("//") or "\\" in path or "#" in path
+            or not path.isascii() or any(ord(c) <= 32 or ord(c) == 127 for c in path)):
+        raise ValueError("Supply a URL-encoded path beginning with / and optional query, not a full URL.")
+    cid = _managed_id(container)
+    if not cid:
+        raise ValueError("No managed container with that name.")
+    port = _port(cid)
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request("GET", path, headers={"Accept": "application/json"})
+        conn.request("GET", path)
         response = conn.getresponse()
-        if response.status != 200 or response.getheader("Content-Type", "").split(";")[0].lower() != "application/json":
-            raise RuntimeError(f"GET {path}: HTTP {response.status}; expected application/json. Check local tenant/profile/security configuration.")
-        body = json.loads(response.read(8192))
-        fields = ("publicKeyModulus", "publicKeyExponent")
-        if not isinstance(body, dict) or not all(isinstance(body.get(k), str) and re.fullmatch(r"[0-9a-fA-F]+", body[k]) for k in fields):
-            raise RuntimeError("The application did not return an RSA public key response.")
-        return {"url": base + path, "status": response.status, "body": {k: body[k] for k in fields}}
+        return {"container": container, "url": f"http://127.0.0.1:{port}{path}", "status": response.status}
+    except (OSError, HTTPException):
+        raise RuntimeError("No HTTP response from the specified container. It has not been stopped.") from None
     finally:
         conn.close()
 
 
-def call_api():
-    cid = owned_id()
-    if not cid:
-        raise RuntimeError("No local g1server container for this workspace.")
-    return api(cid)
-
-
-def stop():
-    cid = owned_id()
+def stop(container):
+    cid = _managed_id(container)
     if cid:
         engine("rm", "-f", cid)
-    return {"stopped": bool(cid), "container": NAME}
+    return {"stopped": bool(cid), "container": container}
 
 
-def start(build, *, not_root: bool):
-    tenant = os.environ.get("G1_TENANT", "YHTXX"); profile = os.environ.get("G1_PROFILE", "local")
-    if not re.fullmatch(r"[A-Z0-9_-]+", tenant) or not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
-        raise ValueError("Invalid local tenant or Spring profile name.")
+def start(build, *, repo, caller, session_id=None, not_root=False):
+    profile = os.environ.get("G1_PROFILE", "local")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
+        raise ValueError("Invalid local profile name.")
     result = build()
-    # docker run refuses a name conflict. Never replace even an owned running container.
-    jar = Path(result["jars"][0]); run = Path(result["log"]).parent
-    cid = engine("run", "-d", "--name", NAME, "--label", f"{OWNER_LABEL}={OWNER}",
-                 "--label", f"{TENANT_LABEL}={tenant}", "--user", "10001:10001" if not_root else "0:0", "--workdir", "/tmp",
+    name = _container_name(repo, caller, session_id)
+    jar = result["jars"][0]
+    cid = engine("run", "-d", "--name", name, "--label", MANAGED,
+                 "--user", "10001:10001" if not_root else "0:0", "--workdir", "/tmp",
                  "--cap-drop=ALL", "--security-opt=no-new-privileges", "-p", "127.0.0.1::8080",
                  "-v", f"{jar}:/opt/g1server.jar:ro", "eclipse-temurin:11-jre", "java",
                  f"-Dspring.profiles.active={profile}", "-jar", "/opt/g1server.jar", "--server.port=8080",
                  "--server.address=0.0.0.0", "--server.ssl.enabled=false", "--server.servlet.context-path=/", timeout=240)
+    # Docker state is a snapshot, not an HTTP or application readiness check.
     try:
-        deadline = time.monotonic() + 150
-        while engine("inspect", "-f", "{{.State.Running}}", cid) == "true":
-            try:
-                response = api(cid)
-                return {**result, "container": NAME, "api": response}
-            except (ConnectionError, RemoteDisconnected, TimeoutError):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("No HTTP response within 150 seconds.")
-                time.sleep(1)
-        raise RuntimeError("The application exited during startup.")
-    except Exception as exc:
-        # Application logs may contain private configuration. Keep them local, not in MCP.
-        log = run / "server.log"
-        try:
-            with log.open("wb") as stream:
-                subprocess.run([*DOCKER, "logs", cid], stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, timeout=30, check=True)
-        finally:
-            engine("rm", "-f", cid)
-        raise RuntimeError(f"{exc} Local startup log: {log}") from exc
+        state = engine("inspect", "-f", "{{.State.Status}}", cid)
+        base_url = f"http://127.0.0.1:{_port(cid)}" if state == "running" else None
+    except RuntimeError as exc:
+        raise RuntimeError(f"Container {name} was created. Inspect it with docker inspect {name}. {exc}") from None
+    return {**result, "container": name, "state": state, "base_url": base_url}

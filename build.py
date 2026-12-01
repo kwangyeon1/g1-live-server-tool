@@ -4,6 +4,7 @@
 # ///
 """No arguments: MCP over stdio. Subcommands: build, start, api, stop."""
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import subprocess
@@ -42,25 +43,31 @@ def build_g1server(repo: str, config_dir: str | None = None, app_config: str | N
         return export_jar(context, ["--file", recipe], run, stream)
 
 
+def _start(repo, *, caller, session_id=None, not_root=False, **build_options):
+    return local_server.start(lambda: build_g1server(repo, **build_options), repo=repo, caller=caller,
+                              session_id=session_id, not_root=not_root)
+
+
 @MCP.tool()
 def start_g1server(repo: str, config_dir: str | None = None, app_config: str | None = None,
                    db_config: str | None = None, not_root: bool = False, git_build: bool = False,
-                   dockerfile: str | None = None) -> dict:
-    """Build in the selected mode, start on loopback, and call the public key API."""
-    return local_server.start(lambda: build_g1server(repo, config_dir, app_config, db_config, git_build, dockerfile),
-                              not_root=not_root)
+                   dockerfile: str | None = None, session_id: str | None = None) -> dict:
+    """Build and launch without an HTTP probe. Retain the returned container name for api and stop.
+    If known, supply a non-secret client session identifier for the MCP name suffix."""
+    return _start(repo, caller="mcp", session_id=session_id, not_root=not_root, config_dir=config_dir,
+                  app_config=app_config, db_config=db_config, git_build=git_build, dockerfile=dockerfile)
 
 
 @MCP.tool()
-def call_g1server_api() -> dict:
-    """Call the running local g1server public key endpoint; return the actual HTTP status and public fields."""
-    return local_server.call_api()
+def call_g1server_api(container: str, path: str) -> dict:
+    """Manually GET a path on this named managed container; return the HTTP status, not the body."""
+    return local_server.call_api(container, path)
 
 
 @MCP.tool()
-def stop_g1server() -> dict:
-    """Stop and remove only the g1server container belonging to this workspace."""
-    return local_server.stop()
+def stop_g1server(container: str) -> dict:
+    """Remove only the named container carrying the tool's management label."""
+    return local_server.stop(container)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -83,13 +90,20 @@ def _cli():
         command.add_argument("--db-config", help="Path to the private Java database config")
         if name == "start":
             command.add_argument("--not-root", action="store_true", help="Run the server as UID/GID 10001 instead of container root")
-    commands.add_parser("api")
-    commands.add_parser("stop")
+    api = commands.add_parser("api")
+    api.add_argument("--container", required=True, help="Exact container name returned by start")
+    api.add_argument("--path", required=True, help="URL-encoded request path, optionally with a query")
+    commands.add_parser("stop").add_argument("--container", required=True, help="Exact container name returned by start")
     args = vars(parser.parse_args())
     name = args.pop("command")
-    actions = {"build": build_g1server, "start": start_g1server, "api": call_g1server_api, "stop": stop_g1server}
+    actions = {"build": build_g1server, "start": partial(_start, caller="local"),
+               "api": call_g1server_api, "stop": stop_g1server}
     try:
-        print(json.dumps(actions[name](**args), ensure_ascii=False, indent=2))
+        result = actions[name](**args)
+        output = json.dumps(result, ensure_ascii=False, indent=2)
+        print(output)
+        if name == "start":
+            Path(result["log"]).with_name("start.txt").write_text(output + "\n", encoding="utf-8")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         sys.exit(str(exc))
 
