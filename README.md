@@ -33,20 +33,23 @@ uv run --script build.py build --repo "$repo" --overlay-dir "$overlay"
 uv run --script build.py build --repo "$repo" -f "$repo\Dockerfile"
 ```
 
-**이전 명령에서 바꿀 점:** `--git-build`는 제거되었다. `start --git-build --repo ... --overlay-dir ...`가 아니라 `start --repo ... --overlay-dir ...`로 실행한다. 별도 설정이 없으면 `--overlay-dir`도 생략한다. `Invalid arguments`가 보이면 같은 폴더에서 `uv run --script build.py start --help`로 사용 가능한 옵션을 확인한다.
-
 ### 오버레이 폴더 배치 예시
 
-```text
-daemonConfigDir/
-└── src/main/resources/application.yml
-```
+`--repo C:\local\myapp --overlay-dir C:\local\configPath`
 
-폴더 안의 **상대 경로가 대상 경로**다. 위 파일은 기본 소스의 `src/main/resources/application.yml` 자리를 덮는다. 파일을 `daemonConfigDir/application.yml`에 두면 빌드 루트에 추가될 뿐, 하위 리소스를 교체하지 않는다. 변경한 설정을 반영하려면 다시 빌드해야 한다.
+🔴 **경로 일치:** 아래 예시에서 `myapp\`과 `configPath\` 뒤에 오는 상대 경로가 같아야 원본 파일이 교체된다.
+
+| 적용 전: 로컬 원본 | 덮어쓸 로컬 설정 | 적용 후: 빌드 컨테이너 |
+| --- | --- | --- |
+| <code>C:\local\myapp&#92;<ins>src\lib\application.yml</ins></code> | <code>C:\local\configPath&#92;<ins>src\lib\application.yml</ins></code> | <code>/work/<ins>src/lib/application.yml</ins></code> |
+| <code>C:\local\myapp&#92;<ins>src\java\config\DataSourceConfig.java</ins></code> | <code>C:\local\configPath&#92;<ins>src\java\config\DataSourceConfig.java</ins></code> | <code>/work/<ins>src/java/config/DataSourceConfig.java</ins></code> |
+
+폴더 통째로 교체하는 것이 아니다. 같은 경로의 파일은 덮어쓰고, 새 파일은 추가하며, `configPath`에 없는 원본 파일은 그대로 남는다.
+
+### 빌드 옵션
 
 - `--repo`는 기본 빌드 컨텍스트다. 레시피는 **항상 도구에 동봉된 Dockerfile이 기본**이며, repo에 Dockerfile이 있어도 자동으로 사용하지 않는다. `-f/--file`은 레시피만 바꾼다. 옵션의 상대 경로는 명령을 실행한 폴더 기준이다.
-- `--overlay-dir`로 지정한 폴더는 Buildx의 `overrides` 컨텍스트가 된다. 동봉 Dockerfile은 repo를 `/work/`로 복사한 뒤 `COPY --from=overrides --chown=10001:10001 / /work/`를 실행한다. 예를 들어 `C:\local\configPath\src\main\resources\application.yml`은 빌드 안의 `/work/src/main/resources/application.yml`을 교체한다. 새 파일은 추가되고 나머지는 유지된다. 옵션을 생략하면 빈 컨텍스트를 전달한다. 호스트 원본이나 실행 컨테이너의 마운트는 바뀌지 않는다.
-- 오버레이에는 교체·추가할 파일만 둔다. 빌드 스크립트도 같은 경로이면 덮어쓰며, 복사한 파일은 빌드 캐시나 JAR에 남을 수 있다. `-f`로 선택한 Dockerfile은 `overrides`를 직접 참조해야 적용된다.
+- `--overlay-dir`는 선택 사항이다. `-f`로 지정한 Dockerfile에서도 오버레이를 적용하려면 소스 복사 뒤 `COPY --from=overrides --chown=10001:10001 / /work/`를 추가한다.
 - 기본 컨텍스트에는 미커밋·미추적 파일도 포함될 수 있다. `.git/`, `.gradle/`, `build/`, `install/`, `src/test/`, 개인 키 등 불필요하거나 민감한 입력은 소스 폴더의 `.dockerignore`로 제외한다. `.gitignore`는 Docker에 적용되지 않는다.
 - **출력 계약:** 동봉된 로컬 레시피는 JDK 11에서 소스 폴더의 `gradlew clean bootJar`를 실행한다. 다른 Dockerfile을 선택하면 최종 단계가 루트에 실행 가능한 JAR 하나를 내보내야 한다(예: `FROM scratch` 다음 `COPY --from=builder /work/build/libs/*.jar /`). 일반 서버 이미지를 `docker run`하는 모드가 아니다.
 - `build`는 JAR만 내보내고, `start`는 그 JAR를 Java 11 컨테이너로 한 번 실행한다. 앱 종류를 판별하거나 HTTP 응답을 기다리지 않는다. 빌드 결과에는 `jars`와 `log`가 있다.
@@ -74,9 +77,29 @@ uv run --script build.py stop --container "$($run.container)"
 
 `api`는 선택한 컨테이너의 루프백 포트에 요청한 경로로 GET을 한 번 보내고 URL과 HTTP 상태만 반환한다. 404도 실제 응답으로 반환한다. 전체 외부 URL이나 리디렉션을 따라가지 않으며 연결 실패는 종료 사유가 아니다. 본문이 필요하면 `$run.base_url`에 경로를 붙여 브라우저나 curl로 직접 요청한다.
 
-`stop`은 해당 이름에 `omp.g1server.managed=true` 라벨이 있는 컨테이너만 제거한다. 이전 버전 컨테이너는 이 라벨이 없으므로 `docker ps -a`에서 이름을 확인해 직접 관리한다. 기동 로그는 `docker logs <이름>`으로 확인하고 필요한 로그는 종료 전에 보관한다. 빌드 결과와 `build.log`는 `artifacts/`에 남는다.
+`stop`은 해당 이름에 `omp.g1server.managed=true` 라벨이 있는 컨테이너만 제거한다. 이전 버전 컨테이너는 이 라벨이 없으므로 `docker ps -a`에서 이름을 확인해 직접 관리한다. 빌드 결과와 `build.log`는 `artifacts/`에 남는다.
 
 `start`는 기본적으로 **서버 컨테이너 안에서 root(0:0)** 로 실행한다. 비루트로 실행하려면 `--not-root`를 붙인다(MCP에서는 `"not_root": true`). 이 경우 로그·업로드 경로에 UID/GID 10001:10001의 쓰기 권한이 필요하다. Gradle 빌드 계정은 바뀌지 않는다. 서버 실행은 `--cap-drop=ALL`, `no-new-privileges`, JAR 읽기 전용 마운트를 유지한다. 컨테이너 안에서 만든 파일은 컨테이너 제거 시 사라진다.
+
+### 실행 로그 실시간 조회 및 저장
+
+```powershell
+$container = $run.container  # start가 반환한 컨테이너 이름
+
+# 최근 1,000줄을 표시한 뒤 새 로그를 실시간으로 조회
+docker logs --tail 1000 --follow $container
+
+# 현재 남아 있는 콘솔 로그를 타임스탬프와 함께 파일로 저장
+docker logs --timestamps $container 2>&1 | Out-File -Encoding utf8 .\server.log
+```
+
+`Ctrl+C`는 실시간 조회만 끝낸다. `docker logs`는 앱의 표준 출력·표준 오류를 보여준다. 앱이 컨테이너 내부 파일에 직접 기록한 로그는 실제 앱 로그 경로를 지정해 별도로 복사한다.
+
+```powershell
+docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-logs
+```
+
+`stop`은 컨테이너를 제거하므로 필요한 실행 로그는 종료 전에 저장한다.
 
 ## OMP / MCP
 
