@@ -1,0 +1,39 @@
+"""Export one JAR to a private per-run directory; keep compiler output local."""
+from contextlib import contextmanager
+from pathlib import Path
+import shutil
+import subprocess
+from uuid import uuid4
+
+from local_server import DOCKER
+
+ROOT = Path(__file__).resolve().parent
+
+
+@contextmanager
+def build_log(commit=None):
+    run = ROOT / "artifacts" / f"{commit[:12] if commit else 'local'}-{uuid4().hex}"
+    run.mkdir(mode=0o700, parents=True)
+    log = run / "build.log"
+    with log.open("w", encoding="utf-8") as stream:
+        print(f"Building commit {commit}" if commit else "Building local working directory", file=stream, flush=True)
+        try:
+            yield run, stream
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            reason = str(exc) if isinstance(exc, RuntimeError) else "Build timed out or failed during local I/O."
+            print(reason, file=stream)
+            raise RuntimeError(f"{reason}\nLocal build log: {log}") from None
+        print("bootJar exported.", file=stream)
+
+
+def export_jar(context, options, run, stream, commit=None):
+    if not shutil.which("docker"):
+        raise RuntimeError("Docker CLI not found. Install Docker with Linux containers and Buildx.")
+    result = subprocess.run([*DOCKER, "buildx", "build", *options, "--output", "type=local,dest=jar", context],
+                            cwd=run, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, timeout=1800)
+    if result.returncode:
+        raise RuntimeError(f"Docker Buildx failed (exit {result.returncode}).")
+    jars = [str(p) for p in (run / "jar").glob("*.jar") if p.is_file() and p.stat().st_size]
+    if len(jars) != 1:
+        raise RuntimeError("The Dockerfile must export exactly one nonempty executable JAR at the output root.")
+    return {"commit": commit, "jars": jars, "log": str(run / "build.log")}
