@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 MANAGED = "omp.g1server.managed=true"
@@ -25,11 +24,7 @@ def _slug(value):
 
 
 def _container_name(repo, caller, session_id):
-    if repo.lower().startswith("https://"):
-        leaf = urlsplit(repo).path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-    else:
-        leaf = Path(repo).resolve().name
-    prefix = _slug(leaf) or "repo"
+    prefix = _slug(Path(repo).resolve().name) or "repo"
     if caller == "local":
         suffix = "local-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     else:

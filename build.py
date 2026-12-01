@@ -11,26 +11,29 @@ import subprocess
 import sys
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 
-import git_build as git_backend
 from build_output import ROOT, build_log, export_jar
 import local_server
 
-MCP = FastMCP("g1build")
+
+class _BuildMCP(FastMCP):
+    async def call_tool(self, name, arguments):
+        # Don't let stale clients silently select a different build by sending removed options.
+        for tool in await self.list_tools():
+            if tool.name == name and arguments.keys() - tool.inputSchema["properties"].keys():
+                raise ToolError("Unsupported tool arguments. Refresh the MCP tool schema.")
+        return await super().call_tool(name, arguments)
+
+
+MCP = _BuildMCP("g1build")
 
 
 @MCP.tool()
-def build_g1server(repo: str, config_dir: str | None = None, app_config: str | None = None,
-                   db_config: str | None = None, git_build: bool = False, dockerfile: str | None = None) -> dict:
-    """Build from a local Docker context, or set git_build=true for a Git HEAD with replacement configs."""
-    if git_build:
-        if dockerfile is not None:
-            raise ValueError("--file is for local builds only; Git mode uses Dockerfile.git.")
-        return git_backend.build(repo, config_dir, app_config, db_config)
-    if any(v is not None for v in (config_dir, app_config, db_config)):
-        raise ValueError("Replacement config options require --git-build. Local mode uses the working directory.")
+def build_g1server(repo: str, dockerfile: str | None = None) -> dict:
+    """Build a JAR using the specified local directory as the Docker context."""
     if not repo or "://" in repo:
-        raise ValueError("Supply a local directory for --repo, or use --git-build for HTTPS repositories.")
+        raise ValueError("Supply a local directory for --repo.")
     context = Path(repo).resolve()
     if not context.is_dir():
         raise ValueError("The local build context is not a directory.")
@@ -40,22 +43,20 @@ def build_g1server(repo: str, config_dir: str | None = None, app_config: str | N
     if not recipe.is_file():
         raise ValueError("The selected Dockerfile is not a regular file.")
     with build_log() as (run, stream):
-        return export_jar(context, ["--file", recipe], run, stream)
+        return export_jar(context, recipe, run, stream)
 
 
-def _start(repo, *, caller, session_id=None, not_root=False, **build_options):
-    return local_server.start(lambda: build_g1server(repo, **build_options), repo=repo, caller=caller,
+def _start(repo, *, caller, dockerfile=None, session_id=None, not_root=False):
+    return local_server.start(lambda: build_g1server(repo, dockerfile), repo=repo, caller=caller,
                               session_id=session_id, not_root=not_root)
 
 
 @MCP.tool()
-def start_g1server(repo: str, config_dir: str | None = None, app_config: str | None = None,
-                   db_config: str | None = None, not_root: bool = False, git_build: bool = False,
-                   dockerfile: str | None = None, session_id: str | None = None) -> dict:
+def start_g1server(repo: str, not_root: bool = False, dockerfile: str | None = None,
+                   session_id: str | None = None) -> dict:
     """Build and launch without an HTTP probe. Retain the returned container name for api and stop.
     If known, supply a non-secret client session identifier for the MCP name suffix."""
-    return _start(repo, caller="mcp", session_id=session_id, not_root=not_root, config_dir=config_dir,
-                  app_config=app_config, db_config=db_config, git_build=git_build, dockerfile=dockerfile)
+    return _start(repo, caller="mcp", session_id=session_id, not_root=not_root, dockerfile=dockerfile)
 
 
 @MCP.tool()
@@ -82,12 +83,8 @@ def _cli():
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("build", "start"):
         command = commands.add_parser(name, allow_abbrev=False)
-        command.add_argument("--repo", required=True, help="Local context directory; with --git-build, a worktree or HTTPS URL")
-        command.add_argument("--git-build", action="store_true", help="Build committed Git HEAD with replacement configs")
+        command.add_argument("--repo", required=True, help="Local directory to use as the Docker build context")
         command.add_argument("-f", "--file", dest="dockerfile", help="Local build recipe (default: repo Dockerfile, then tool Dockerfile)")
-        command.add_argument("--config-dir", help="Directory containing application.yml and DatabaseConfig.java")
-        command.add_argument("--app-config", help="Path to the private application YAML")
-        command.add_argument("--db-config", help="Path to the private Java database config")
         if name == "start":
             command.add_argument("--not-root", action="store_true", help="Run the server as UID/GID 10001 instead of container root")
     api = commands.add_parser("api")
