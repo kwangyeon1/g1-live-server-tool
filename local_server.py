@@ -74,8 +74,9 @@ def stop(container):
     return {"stopped": bool(cid), "container": container}
 
 
-def start(build, *, repo, caller, session_id=None, not_root=False):
-    profile = os.environ.get("G1_PROFILE", "local")
+def start(build, *, repo, caller, session_id=None, not_root=False, profile=None):
+    if profile is None:
+        profile = os.environ.get("G1_PROFILE", "local")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
         raise ValueError("Invalid local profile name.")
     result = build()

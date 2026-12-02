@@ -48,18 +48,20 @@ def build_g1server(repo: str, dockerfile: str | None = None, overlay_dir: str | 
         return export_jar(context, recipe, run, stream, overlay)
 
 
-def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False):
+def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None):
     return local_server.start(lambda: build_g1server(repo, dockerfile, overlay_dir), repo=repo, caller=caller,
-                              session_id=session_id, not_root=not_root)
+                              session_id=session_id, not_root=not_root, profile=profile)
 
 
 @MCP.tool()
 def start_g1server(repo: str, not_root: bool = False, dockerfile: str | None = None,
-                   session_id: str | None = None, overlay_dir: str | None = None) -> dict:
+                   session_id: str | None = None, overlay_dir: str | None = None,
+                   profile: str | None = None) -> dict:
     """Build and launch without an HTTP probe. Retain the returned container name for api and stop.
+    Set profile to override G1_PROFILE for this launch only. When omitted, use G1_PROFILE or local.
     If known, supply a non-secret client session identifier for the MCP name suffix."""
     return _start(repo, caller="mcp", session_id=session_id, not_root=not_root,
-                  dockerfile=dockerfile, overlay_dir=overlay_dir)
+                  dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile)
 
 
 @MCP.tool()

@@ -163,18 +163,43 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 ## OMP / MCP
 
-도구 폴더의 `.omp/mcp.json`으로 stdio 서버를 시작한다. 같은 폴더에서 예를 들어:
+### OMP: 짧은 프롬프트로 실행
 
-```powershell
-omp -p "D:\work\g1server의 현재 폴더를 빌드하고 서버를 띄운 뒤 컨테이너 이름을 알려줘"
-omp -p "컨테이너 <반환된 이름>의 /health 경로를 GET하고 HTTP 상태를 알려줘"
-omp -p "컨테이너 <반환된 이름>만 종료해줘"
+도구 폴더에서 OMP를 열면 `.omp/mcp.json`이 MCP 서버를 시작하고, `AGENTS.md`가 기동·로그 조회 순서를 안내한다. 처음 한 번 도구 폴더에 `local-config/omp-target.json`을 만들고 실제 경로를 넣는다. 이 파일은 Git에 올라가지 않는다.
+
+`g1server`는 도구 이름이다. 특정 소스 저장소에 고정되지 않는다. 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다. 다른 프로젝트는 `repo`와 필요 시 설정 폴더를 바꿔 지정한다. 프롬프트에서 다른 repo를 직접 지정하면 기존 기본 오버레이는 적용하지 않는다.
+
+```json
+{
+  "repo": "C:/workspace/e-commerce-daemon",
+  "overlay_dir": "C:/local/daemonConfigDir"
+}
 ```
 
-`build_g1server`와 `start_g1server` 모두 `{"repo":"D:/work/g1server"}`를 받는다. 외부 폴더가 있을 때만 `"overlay_dir":"C:/local/configPath"`를 추가한다. 기본이 아닌 Dockerfile은 `dockerfile`로 지정한다. `start_g1server`의 선택 인수 `session_id`는 공개 가능한 식별 문자열이다. `call_g1server_api`에는 `{"container":"<반환 이름>","path":"/health"}`, `stop_g1server`에는 `{"container":"<반환 이름>"}`를 보낸다.
+Linux에서는 `/home/사용자/work/...` 형태의 경로를 넣는다. 외부 설정을 쓰지 않으면 `overlay_dir`를 빼도 된다. 같은 폴더에서 아래 중 하나만 실행한다(OMP 대화 중이면 따옴표 안의 문장만 입력).
+
+```text
+omp -p "서버 띄워줘"
+omp -p "서버 띄우고 로그 확인해줘"
+omp -p "프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘"
+```
+
+로그를 요청하면 MCP로 기동한 뒤 **방금 반환된 컨테이너**의 콘솔 로그를 조회해 요약한다. 프로필을 명시하면 그 실행의 MCP 인수 `profile`로 전달한다. PowerShell 환경변수는 수정하지 않으며 앱 준비를 기다리거나 HTTP를 자동 호출하지 않는다.
+
+### 외부 MCP 클라이언트: 도구 직접 호출
+
+클라이언트에서 도구 폴더를 작업 디렉터리로 지정하고 stdio 명령 `uv run --script build.py`를 등록한다. OMP 지침과 로컬 기본값은 적용되지 않으므로 `start_g1server`에 경로를 직접 전달한다.
+
+```json
+{"repo":"C:/workspace/e-commerce-daemon","overlay_dir":"C:/local/daemonConfigDir"}
+```
+
+기동할 때만 선택 인수 `"profile":"bms1"`로 이 실행의 Spring 프로필을 지정할 수 있다.
+
+JAR만 필요하면 같은 인수로 `build_g1server`를 호출한다. 별도 Dockerfile은 `dockerfile`로 지정한다. 로그는 `start_g1server`가 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `call_g1server_api`에 `container`와 `path`를, 종료는 `stop_g1server`에 `container`를 전달한다.
 
 ## 로컬 환경과 자격증명
 
 - 신뢰하고 검토한 소스·Dockerfile·개발 설정만 사용한다. Gradle 코드와 실행 앱은 빌드 및 실행에 사용한 설정을 읽을 수 있다. **빌드 컨텍스트·결과 JAR·빌더 캐시·로그는 민감할 수 있다.** 비밀 파일은 컨텍스트나 저장소에 넣지 않는다.
 - 개발 서비스(DB·Redis 등)는 컨테이너 안에서 접근 가능해야 한다. 호스트 PC의 서비스는 Docker Desktop에서 `host.docker.internal` 사용을 검토한다. 운영 연결·외부 전송은 사용자가 제공한 파일에서 비활성화한다.
-- 기본 Spring 프로필은 `local`이다. 다른 개발 프로필이 필요하면 CLI/OMP 시작 전 Windows에서 `$env:G1_PROFILE='local'`, Linux에서 `export G1_PROFILE=local`의 값을 바꾼다. 수동 API 경로에 도입사가 필요하면 호출자가 경로에 포함한다.
+- Spring 프로필 우선순위는 MCP `profile` → 기동 프로세스가 상속한 `G1_PROFILE` → `local`이다. CLI는 이전과 같이 실행 전 Windows에서 `$env:G1_PROFILE = 'bms1'`, Linux에서 `export G1_PROFILE=bms1`로 설정한다. 수동 API 경로에 접두사가 필요하면 호출자가 경로에 포함한다.

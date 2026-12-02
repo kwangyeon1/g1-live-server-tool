@@ -1,4 +1,14 @@
-빌드만 요청하면 `build_g1server`, 컨테이너 실행은 `start_g1server`를 한 번 호출한다. `repo`에는 로컬 소스 폴더를 전달한다. 기본은 도구에 동봉된 Dockerfile이다. 다른 레시피를 사용자가 명시한 경우에만 `dockerfile`을, 빌드할 때 덮어쓸 외부 폴더를 지정하면 `overlay_dir`을 전달한다. 클라이언트가 제공한 공개 가능한 세션 ID가 있으면 기동 인수 `session_id`로 전달한다. 빠진 필수 입력만 묻고 임의로 추측하지 않는다.
+# OMP에서 g1server 실행
+
+빌드·기동 요청에서 `repo`가 없으면 도구 폴더의 `local-config/omp-target.json`을 한 번 읽어 기본 `repo`를 사용한다. `overlay_dir`은 사용자가 이번에 지정한 값이 우선한다. `repo`를 기본값으로 선택한 경우에만 기본 오버레이를 사용할 수 있다. 오버레이를 생략하라는 요청을 우선한다. `repo`를 알 수 없으면 경로만 묻고 추측하지 않는다.
+
+- **“서버 띄워줘”** → `start_g1server` 한 번. 먼저 `build_g1server`를 호출하지 않는다.
+- **“서버 띄우고 로그 확인해줘”** → `start_g1server` 한 번, 성공하면 그 응답의 `container`로 `docker logs --tail 30 <이름>`을 한 번 실행한다. 별도로 컨테이너 이름을 묻거나 Docker 목록에서 고르지 않는다. 로그에서 확인된 상태나 오류만 요약하고, 아직 출력이 없으면 없다고 보고한다.
+- **“프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘”** → 같은 흐름으로 `start_g1server`에 `profile: "bms1"`을 전달한다. 셸 환경변수를 수정하지 않고, 프로필이 명시되지 않았으면 `profile`을 전달하지 않는다.
+
+## 공통 규칙
+
+빌드만 요청하면 `build_g1server`를 한 번 호출한다. 기본은 도구에 동봉된 Dockerfile이며, 사용자가 다른 레시피를 명시했을 때만 `dockerfile`을 전달한다. 클라이언트가 제공한 공개 가능한 세션 ID가 있으면 기동 인수 `session_id`로 전달한다. MCP 도구가 없거나 실패하면 그대로 보고하고 CLI로 대신 기동하지 않는다.
 `start_g1server`는 기본적으로 컨테이너 내부 root로 실행한다. 사용자가 비루트 또는 `--not-root`를 요청하면 `not_root: true`를 전달한다. 빌드·조회·종료에는 이 인수가 없다.
 반환된 `container` 이름을 유지한다. 요청이 있을 때만 `call_g1server_api(container, path)`로 수동 GET하거나 `stop_g1server(container)`로 해당 컨테이너만 제거한다. repo나 최근 기동 순서로 대상을 추측하지 않는다. 기동 중 HTTP 호출·자동 재시도·재시작을 하지 않는다.
 기동 결과는 빌드 산출물·빌드 로그 경로, 컨테이너 이름·Docker 상태, 할당된 주소로 구분해 보고한다. `state=running`과 `base_url`은 앱 준비 완료나 HTTP 성공을 뜻하지 않는다. HTTP 상태는 사용자가 별도로 요청해 실제 응답을 받은 경우에만 보고한다.
