@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -54,12 +55,38 @@ def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, 
 
 
 @MCP.tool()
-def start_g1server(repo: str, not_root: bool = False, dockerfile: str | None = None,
+def start_g1server(repo: str | None = None, not_root: bool = False, dockerfile: str | None = None,
                    session_id: str | None = None, overlay_dir: str | None = None,
-                   profile: str | None = None) -> dict:
-    """Build and launch without an HTTP probe. Retain the returned container name for api and stop.
-    Set profile to override G1_PROFILE for this launch only. When omitted, use G1_PROFILE or local.
-    If known, supply a non-secret client session identifier for the MCP name suffix."""
+                   profile: str | None = None, overlay_mode: Literal["none", "directory"] | None = None) -> dict:
+    """Build and launch without an HTTP probe. For each interactive request, first omit overlay_mode.
+    Use the active app workspace as repo if unambiguous. If needs_input is returned, follow its
+    instructions and wait for the user's overlay choice before calling again. Never guess the choice.
+    Direct clients must send repo and overlay_mode: none omits overlay_dir; directory requires it.
+    Profile overrides G1_PROFILE for this launch. Keep the returned container name for logs, api and stop."""
+    if overlay_mode == "none" and overlay_dir is not None:
+        raise ValueError("Omit overlay_dir when overlay_mode is 'none'.")
+    questions = {}
+    if not repo or not repo.strip():
+        questions["repo"] = "서버를 실행하기 위해 프로젝트 경로를 입력해 주세요."
+    if overlay_mode is None or (overlay_mode == "directory" and not (overlay_dir or "").strip()):
+        questions["overlay_dir"] = (
+            "프로젝트 파일 일부를 덮어쓰려면, 원본과 같은 디렉터리 구조로 파일을 모아 둔 폴더 경로를 입력해 주세요. "
+            "사용하지 않으려면 ‘없음’이라고 답해 주세요."
+        )
+    if questions:
+        return {
+            "status": "needs_input",
+            "questions": questions,
+            "instructions": (
+                "아직 빌드하거나 실행하지 않았습니다. repo가 비어 있으면 현재 작업 중인 앱 프로젝트가 하나로 명확할 때만 "
+                "그 루트 절대 경로를 사용하세요. 불명확하면 repo 질문부터 하고 답을 기다리세요. "
+                "오버레이 질문이 있으면 별도로 묻고 이번 실행의 사용자 응답을 기다리세요. 이미 경로가 주어졌으면 "
+                "그 경로를 사용할지 확인하세요. 이전 요청의 오버레이는 재사용하지 마세요. 취소하면 다시 호출하지 마세요. "
+                "같은 도구를 다시 호출할 때 기존 인수와 repo를 전달하세요. 오버레이를 사용하지 않으면 overlay_mode='none'을 "
+                "전달하고 overlay_dir는 빼세요. 사용하면 overlay_mode='directory'와 확인된 overlay_dir를 전달하세요. "
+                "사용자가 로그도 요청했다면 기동 성공 후 반환된 container 이름으로 docker logs --tail 30을 실행해 요약하세요."
+            ),
+        }
     return _start(repo, caller="mcp", session_id=session_id, not_root=not_root,
                   dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile)
 

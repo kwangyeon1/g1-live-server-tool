@@ -163,40 +163,37 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 ## OMP / MCP
 
-### OMP: 짧은 프롬프트로 실행
+### OMP·Kiro: 짧은 프롬프트로 실행
 
-도구 폴더에서 OMP를 열면 `.omp/mcp.json`이 MCP 서버를 시작하고, `AGENTS.md`가 기동·로그 조회 순서를 안내한다. 처음 한 번 도구 폴더에 `local-config/omp-target.json`을 만들고 실제 경로를 넣는다. 이 파일은 Git에 올라가지 않는다.
+대화형 OMP 또는 Kiro에 `g1build` MCP 서버를 등록한 뒤 채팅에 입력한다. OMP는 도구 폴더의 `.omp/mcp.json`을 사용한다. Kiro는 [MCP 설정](https://kiro.dev/docs/mcp/configuration/)에 `uv run --script <build.py 절대 경로>`를 등록하고 실제 앱 폴더를 연다. Kiro에 `AGENTS.md`를 복사할 필요는 없다.
 
-`g1server`는 도구 이름이다. 특정 소스 저장소에 고정되지 않는다. 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다. 다른 프로젝트는 `repo`와 필요 시 설정 폴더를 바꿔 지정한다. 프롬프트에서 다른 repo를 직접 지정하면 기존 기본 오버레이는 적용하지 않는다.
+> 프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘.
 
-```json
-{
-  "repo": "C:/workspace/e-commerce-daemon",
-  "overlay_dir": "C:/local/daemonConfigDir"
-}
-```
+첫 `start_g1server` 호출에 `overlay_mode`가 없으면 MCP는 **빌드하지 않고** `needs_input`과 질문 지침을 반환한다. 에이전트는 대상 앱이 명확하면 그 루트를 사용하고 오버레이만 묻는다. 불명확하면 프로젝트 경로부터 묻는다. 덮어쓸 파일이 없으면 **없음**이라고 답한다. 에이전트는 응답에 맞춰 같은 도구를 다시 호출한다. 두 호출 사이에 서버가 상태를 저장하지 않는다.
 
-Linux에서는 `/home/사용자/work/...` 형태의 경로를 넣는다. 외부 설정을 쓰지 않으면 `overlay_dir`를 빼도 된다. 같은 폴더에서 아래 중 하나만 실행한다(OMP 대화 중이면 따옴표 안의 문장만 입력).
-
-```text
-omp -p "서버 띄워줘"
-omp -p "서버 띄우고 로그 확인해줘"
-omp -p "프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘"
-```
+`g1server`는 특정 저장소 이름을 요구하지 않는다. 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다.
 
 로그를 요청하면 MCP로 기동한 뒤 **방금 반환된 컨테이너**의 콘솔 로그를 조회해 요약한다. 프로필을 명시하면 그 실행의 MCP 인수 `profile`로 전달한다. PowerShell 환경변수는 수정하지 않으며 앱 준비를 기다리거나 HTTP를 자동 호출하지 않는다.
 
 ### 외부 MCP 클라이언트: 도구 직접 호출
 
-클라이언트에서 도구 폴더를 작업 디렉터리로 지정하고 stdio 명령 `uv run --script build.py`를 등록한다. OMP 지침과 로컬 기본값은 적용되지 않으므로 `start_g1server`에 경로를 직접 전달한다.
+stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 호출할 때는 경로와 이번 실행의 오버레이 선택을 JSON으로 명시한다.
+
+**오버레이를 사용하지 않는 기동:**
 
 ```json
-{"repo":"C:/workspace/e-commerce-daemon","overlay_dir":"C:/local/daemonConfigDir"}
+{"repo":"C:/workspace/e-commerce-daemon","profile":"bms1","overlay_mode":"none"}
 ```
 
-기동할 때만 선택 인수 `"profile":"bms1"`로 이 실행의 Spring 프로필을 지정할 수 있다.
+**오버레이를 사용하는 기동:**
 
-JAR만 필요하면 같은 인수로 `build_g1server`를 호출한다. 별도 Dockerfile은 `dockerfile`로 지정한다. 로그는 `start_g1server`가 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `call_g1server_api`에 `container`와 `path`를, 종료는 `stop_g1server`에 `container`를 전달한다.
+```json
+{"repo":"C:/workspace/e-commerce-daemon","profile":"bms1","overlay_mode":"directory","overlay_dir":"C:/local/daemonConfigDir"}
+```
+
+MCP는 `repo`와 오버레이 선택이 있어야 기동한다. `needs_input`은 대화 지침이며, 별도 MCP 입력 폼이나 실제 사용자 응답 여부를 검증하는 기능은 아니다. 이미 값을 아는 직접 호출 클라이언트는 위 인수로 한 번에 실행할 수 있다.
+
+JAR만 필요하면 `build_g1server`에 `repo`와 필요 시 `overlay_dir`만 전달한다. 다른 Dockerfile은 `dockerfile`로 지정한다. CLI 명령은 변경되지 않았다. 로그는 `start_g1server`가 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `call_g1server_api`에 `container`와 `path`를, 종료는 `stop_g1server`에 `container`를 전달한다.
 
 ## 로컬 환경과 자격증명
 
