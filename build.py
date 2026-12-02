@@ -9,10 +9,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from typing import Literal
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from build_output import ROOT, build_log, export_jar
 import local_server
@@ -27,12 +29,53 @@ class _BuildMCP(FastMCP):
         return await super().call_tool(name, arguments)
 
 
-MCP = _BuildMCP("g1build")
+MCP = _BuildMCP(
+    "local-app-runner",
+    instructions=(
+        "산출물만 필요하면 build_artifact, 실행까지 필요하면 build_and_run을 사용합니다. "
+        "needs_input은 입력 대기 상태이며 아직 빌드하거나 실행하지 않은 결과입니다."
+    ),
+)
+
+_REPO = Field(description="Git URL이 아닌 로컬 소스 폴더의 경로. 현재 앱 프로젝트가 명확하면 그 루트 절대 경로를 전달합니다.")
+_DOCKERFILE = Field(description="동봉된 Dockerfile 대신 사용할 로컬 레시피 경로. 최종 출력 루트에 실행 가능한 JAR 하나를 내보내야 합니다.")
+_OVERLAY = Field(description="빌드 시 추가·교체할 파일을 repo와 같은 상대 경로로 배치한 로컬 폴더. 실행 컨테이너 마운트가 아닙니다.")
+_CONTAINER = Field(description="build_and_run이 반환한 관리 컨테이너의 정확한 이름. repo 경로나 컨테이너 ID가 아닙니다.")
 
 
-@MCP.tool()
-def build_g1server(repo: str, dockerfile: str | None = None, overlay_dir: str | None = None) -> dict:
-    """Build from a local repo with the bundled Dockerfile, optionally overlaying a directory by relative path."""
+class _BuildResult(BaseModel):
+    jars: list[str] = Field(description="생성된 실행 가능 JAR의 로컬 경로 목록. 현재는 경로 하나를 반환합니다.")
+    log: str = Field(description="로컬 빌드 로그 파일 경로. 앱 실행 로그가 아닙니다.")
+
+
+class _StartedContainer(_BuildResult):
+    container: str = Field(description="로그 조회, 수동 HTTP 호출, 제거에 사용할 정확한 컨테이너 이름.")
+    state: str = Field(description="기동 직후 Docker 상태. running은 앱이 준비됐음을 뜻하지 않습니다.")
+    base_url: str | None = Field(description="실행 중인 컨테이너의 루프백 HTTP 주소. 실행 중이 아니면 null이며 앱 준비를 보장하지 않습니다.")
+
+
+class _NeedsInput(BaseModel):
+    status: Literal["needs_input"]
+    questions: dict[str, str] = Field(description="입력이 필요한 필드 이름과 사용자에게 보여줄 질문.")
+    instructions: str = Field(description="질문을 처리하고 기동 도구를 다시 호출하는 데 필요한 안내.")
+
+
+class _RunResult(RootModel[_NeedsInput | _StartedContainer]):
+    model_config = ConfigDict(json_schema_extra={"type": "object"})
+
+
+class _HttpResult(BaseModel):
+    container: str = Field(description="요청한 컨테이너 이름.")
+    url: str = Field(description="실제로 요청한 루프백 URL.")
+    status: int = Field(description="대상 앱이 반환한 HTTP 상태 코드.")
+
+
+class _RemoveResult(BaseModel):
+    container: str = Field(description="제거를 요청한 컨테이너 이름.")
+    stopped: bool = Field(description="제거했다면 true, 해당 이름의 관리 컨테이너가 없었다면 false.")
+
+
+def _build(repo, dockerfile=None, overlay_dir=None):
     if not repo or "://" in repo:
         raise ValueError("Supply a local directory for --repo.")
     context = Path(repo).resolve()
@@ -49,20 +92,37 @@ def build_g1server(repo: str, dockerfile: str | None = None, overlay_dir: str | 
         return export_jar(context, recipe, run, stream, overlay)
 
 
+@MCP.tool(title="빌드만", annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False), structured_output=True)
+def build_artifact(
+    repo: Annotated[str, _REPO],
+    dockerfile: Annotated[str | None, _DOCKERFILE] = None,
+    overlay_dir: Annotated[str | None, _OVERLAY] = None,
+) -> _BuildResult:
+    """빌드 산출물과 빌드 로그 경로를 반환합니다. 앱은 실행하지 않습니다."""
+    return _BuildResult.model_validate(_build(repo, dockerfile, overlay_dir))
+
+
 def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None):
-    return local_server.start(lambda: build_g1server(repo, dockerfile, overlay_dir), repo=repo, caller=caller,
+    return local_server.start(lambda: _build(repo, dockerfile, overlay_dir), repo=repo, caller=caller,
                               session_id=session_id, not_root=not_root, profile=profile)
 
 
-@MCP.tool()
-def start_g1server(repo: str | None = None, not_root: bool = False, dockerfile: str | None = None,
-                   session_id: str | None = None, overlay_dir: str | None = None,
-                   profile: str | None = None, overlay_mode: Literal["none", "directory"] | None = None) -> dict:
-    """Build and launch without an HTTP probe. For each interactive request, first omit overlay_mode.
-    Use the active app workspace as repo if unambiguous. If needs_input is returned, follow its
-    instructions and wait for the user's overlay choice before calling again. Never guess the choice.
-    Direct clients must send repo and overlay_mode: none omits overlay_dir; directory requires it.
-    Profile overrides G1_PROFILE for this launch. Keep the returned container name for logs, api and stop."""
+@MCP.tool(title="빌드 후 실행", annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False), structured_output=True)
+def build_and_run(
+    repo: Annotated[str | None, _REPO] = None,
+    not_root: Annotated[bool, Field(description="true이면 앱을 컨테이너 UID/GID 10001로 실행합니다. 기본값은 컨테이너 root입니다.")] = False,
+    dockerfile: Annotated[str | None, _DOCKERFILE] = None,
+    session_id: Annotated[str | None, Field(description="컨테이너 이름에 넣을 공개 가능한 클라이언트 세션 식별자. 모르면 생략합니다.")] = None,
+    overlay_dir: Annotated[str | None, _OVERLAY] = None,
+    profile: Annotated[str | None, Field(description="이번 앱 실행에만 적용할 Spring 프로필. 빌드 옵션이 아니며 호스트 환경변수를 수정하지 않습니다. 생략 시 G1_PROFILE 또는 local입니다.")] = None,
+    overlay_mode: Annotated[Literal["none", "directory"] | None, Field(
+        description="생략하면 needs_input과 질문만 반환하며 빌드하지 않습니다. none은 오버레이 없이 실행(overlay_dir 생략), "
+                    "directory는 이번 실행에 확인된 overlay_dir를 적용합니다."
+    )] = None,
+) -> _RunResult:
+    """현재 소스를 빌드하고 Docker에서 실행합니다. 선행 빌드는 필요 없습니다.
+    대화형 첫 호출은 overlay_mode 없이 보내고, needs_input이면 사용자 답변 후 다시 호출합니다.
+    자동 HTTP 확인은 하지 않습니다. 후속 작업에는 성공 응답의 container 이름을 사용합니다."""
     if overlay_mode == "none" and overlay_dir is not None:
         raise ValueError("Omit overlay_dir when overlay_mode is 'none'.")
     questions = {}
@@ -74,7 +134,7 @@ def start_g1server(repo: str | None = None, not_root: bool = False, dockerfile: 
             "사용하지 않으려면 ‘없음’이라고 답해 주세요."
         )
     if questions:
-        return {
+        return _RunResult.model_validate({
             "status": "needs_input",
             "questions": questions,
             "instructions": (
@@ -86,21 +146,24 @@ def start_g1server(repo: str | None = None, not_root: bool = False, dockerfile: 
                 "전달하고 overlay_dir는 빼세요. 사용하면 overlay_mode='directory'와 확인된 overlay_dir를 전달하세요. "
                 "사용자가 로그도 요청했다면 기동 성공 후 반환된 container 이름으로 docker logs --tail 30을 실행해 요약하세요."
             ),
-        }
-    return _start(repo, caller="mcp", session_id=session_id, not_root=not_root,
-                  dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile)
+        })
+    return _RunResult.model_validate(_start(repo, caller="mcp", session_id=session_id, not_root=not_root,
+                                            dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile))
 
 
-@MCP.tool()
-def call_g1server_api(container: str, path: str) -> dict:
-    """Manually GET a path on this named managed container; return the HTTP status, not the body."""
-    return local_server.call_api(container, path)
+@MCP.tool(title="HTTP 상태 조회", annotations=ToolAnnotations(readOnlyHint=False), structured_output=True)
+def http_get(
+    container: Annotated[str, _CONTAINER],
+    path: Annotated[str, Field(description="/로 시작하는 URL 인코딩된 요청 경로(예: /health?detail=1). 전체 URL과 fragment는 허용하지 않습니다.")],
+) -> _HttpResult:
+    """지정한 컨테이너에 수동 GET을 한 번 보내 요청 URL과 HTTP 상태를 반환합니다. 응답 본문은 반환하지 않습니다."""
+    return _HttpResult.model_validate(local_server.call_api(container, path))
 
 
-@MCP.tool()
-def stop_g1server(container: str) -> dict:
-    """Remove only the named container carrying the tool's management label."""
-    return local_server.stop(container)
+@MCP.tool(title="컨테이너 종료 및 제거", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False), structured_output=True)
+def remove_container(container: Annotated[str, _CONTAINER]) -> _RemoveResult:
+    """지정한 관리 컨테이너를 종료하고 제거합니다. 필요한 실행 로그는 먼저 저장하세요."""
+    return _RemoveResult.model_validate(local_server.stop(container))
 
 
 class _Parser(argparse.ArgumentParser):
@@ -126,8 +189,8 @@ def _cli():
     commands.add_parser("stop").add_argument("--container", required=True, help="Exact container name returned by start")
     args = vars(parser.parse_args())
     name = args.pop("command")
-    actions = {"build": build_g1server, "start": partial(_start, caller="local"),
-               "api": call_g1server_api, "stop": stop_g1server}
+    actions = {"build": _build, "start": partial(_start, caller="local"),
+               "api": local_server.call_api, "stop": local_server.stop}
     try:
         result = actions[name](**args)
         output = json.dumps(result, ensure_ascii=False, indent=2)

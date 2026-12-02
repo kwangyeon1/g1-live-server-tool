@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "g1build": {
+    "local-app-runner": {
       "type": "stdio",
       "command": "uv",
       "args": ["run", "--script", "build.py"],

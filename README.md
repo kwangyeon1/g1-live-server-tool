@@ -165,13 +165,15 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 ### OMP·Kiro: 짧은 프롬프트로 실행
 
-대화형 OMP 또는 Kiro에 `g1build` MCP 서버를 등록한 뒤 채팅에 입력한다. OMP는 도구 폴더의 `.omp/mcp.json`을 사용한다. Kiro는 [MCP 설정](https://kiro.dev/docs/mcp/configuration/)에 `uv run --script <build.py 절대 경로>`를 등록하고 실제 앱 폴더를 연다. Kiro에 `AGENTS.md`를 복사할 필요는 없다.
+대화형 OMP 또는 Kiro에 `local-app-runner` MCP 서버를 등록한 뒤 채팅에 입력한다. OMP는 도구 폴더의 `.omp/mcp.json`을 사용한다. Kiro는 [MCP 설정](https://kiro.dev/docs/mcp/configuration/)에 `uv run --script <build.py 절대 경로>`를 등록하고 실제 앱 폴더를 연다. Kiro에 `AGENTS.md`를 복사할 필요는 없다.
+
+기존 클라이언트는 `mcpServers` 등록 키를 `g1build`에서 `local-app-runner`로 바꾸고 재연결한다. 서버나 도구 이름을 지정한 호출·승인 규칙도 아래 공개 이름에 맞춰 갱신한다. 실행 명령과 `build.py` 경로는 그대로다.
 
 > 프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘.
 
-첫 `start_g1server` 호출에 `overlay_mode`가 없으면 MCP는 **빌드하지 않고** `needs_input`과 질문 지침을 반환한다. 에이전트는 대상 앱이 명확하면 그 루트를 사용하고 오버레이만 묻는다. 불명확하면 프로젝트 경로부터 묻는다. 덮어쓸 파일이 없으면 **없음**이라고 답한다. 에이전트는 응답에 맞춰 같은 도구를 다시 호출한다. 두 호출 사이에 서버가 상태를 저장하지 않는다.
+첫 `build_and_run` 호출에 `overlay_mode`가 없으면 MCP는 **빌드하지 않고** `needs_input`과 질문 지침을 반환한다. 에이전트는 대상 앱이 명확하면 그 루트를 사용하고 오버레이만 묻는다. 불명확하면 프로젝트 경로부터 묻는다. 덮어쓸 파일이 없으면 **없음**이라고 답한다. 에이전트는 응답에 맞춰 같은 도구를 다시 호출한다. 두 호출 사이에 서버가 상태를 저장하지 않는다.
 
-`g1server`는 특정 저장소 이름을 요구하지 않는다. 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다.
+`local-app-runner`는 특정 저장소 이름을 요구하지 않는다. 현재 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다.
 
 로그를 요청하면 MCP로 기동한 뒤 **방금 반환된 컨테이너**의 콘솔 로그를 조회해 요약한다. 프로필을 명시하면 그 실행의 MCP 인수 `profile`로 전달한다. PowerShell 환경변수는 수정하지 않으며 앱 준비를 기다리거나 HTTP를 자동 호출하지 않는다.
 
@@ -193,7 +195,18 @@ stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 
 
 MCP는 `repo`와 오버레이 선택이 있어야 기동한다. `needs_input`은 대화 지침이며, 별도 MCP 입력 폼이나 실제 사용자 응답 여부를 검증하는 기능은 아니다. 이미 값을 아는 직접 호출 클라이언트는 위 인수로 한 번에 실행할 수 있다.
 
-JAR만 필요하면 `build_g1server`에 `repo`와 필요 시 `overlay_dir`만 전달한다. 다른 Dockerfile은 `dockerfile`로 지정한다. CLI 명령은 변경되지 않았다. 로그는 `start_g1server`가 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `call_g1server_api`에 `container`와 `path`를, 종료는 `stop_g1server`에 `container`를 전달한다.
+JAR만 필요하면 `build_artifact`에 `repo`와 필요 시 `overlay_dir`을 전달한다. 다른 Dockerfile은 `dockerfile`로 지정한다. CLI 명령은 변경되지 않았다. 로그는 `build_and_run`이 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `http_get`에 `container`와 `path`를, 컨테이너 종료·제거는 `remove_container`에 `container`를 전달한다.
+
+MCP의 `tools/list`에는 현재 입력·반환 스키마와 표시 제목이 포함된다. 반환값은 `structuredContent`에 담기며 기존 JSON 텍스트도 유지된다.
+
+| 도구 | 반환 필드 |
+| --- | --- |
+| `build_artifact` | `jars`, `log` |
+| `build_and_run` | 입력 대기: `status: "needs_input"`, `questions`, `instructions` / 기동 결과: `jars`, `log`, `container`, `state`, `base_url` |
+| `http_get` | `container`, `url`, `status` (HTTP 상태 코드) |
+| `remove_container` | `container`, `stopped` (지정한 컨테이너를 제거했는지 여부) |
+
+`log`는 빌드 로그 파일 경로이며 실행 로그가 아니다. `state`는 Docker 상태이므로 `running`도 앱 준비 완료를 보장하지 않는다.
 
 ## 로컬 환경과 자격증명
 
