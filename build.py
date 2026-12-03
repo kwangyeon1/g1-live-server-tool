@@ -33,12 +33,14 @@ MCP = _BuildMCP(
     "local-app-runner",
     instructions=(
         "산출물만 필요하면 build_artifact, 실행까지 필요하면 build_and_run을 사용합니다. "
+        "build_and_run은 as_image: false이면 기존 JAR 방식, as_image: true이면 Docker 이미지 방식입니다. "
+        "Tomcat에 배포하는 웹 앱은 as_image: true와 실행 이미지용 Dockerfile 경로를 사용합니다. "
         "needs_input은 입력 대기 상태이며 아직 빌드하거나 실행하지 않은 결과입니다."
     ),
 )
 
 _REPO = Field(description="Git URL이 아닌 로컬 소스 폴더의 경로. 현재 앱 프로젝트가 명확하면 그 루트 절대 경로를 전달합니다.")
-_DOCKERFILE = Field(description="동봉된 Dockerfile 대신 사용할 로컬 레시피 경로. 최종 출력 루트에 실행 가능한 JAR 하나를 내보내야 합니다.")
+_DOCKERFILE = Field(description="로컬 Dockerfile 경로. JAR 방식(및 build_artifact)은 루트에 실행 가능한 JAR 하나를 출력해야 합니다. build_and_run의 as_image=true이면 필수이며 CMD/ENTRYPOINT가 있는 실행 이미지를 빌드합니다.")
 _OVERLAY = Field(description="빌드 시 추가·교체할 파일을 repo와 같은 상대 경로로 배치한 로컬 폴더. 실행 컨테이너 마운트가 아닙니다.")
 _CONTAINER = Field(description="build_and_run이 반환한 관리 컨테이너의 정확한 이름. repo 경로나 컨테이너 ID가 아닙니다.")
 
@@ -54,13 +56,21 @@ class _StartedContainer(_BuildResult):
     base_url: str | None = Field(description="실행 중인 컨테이너의 루프백 HTTP 주소. 실행 중이 아니면 null이며 앱 준비를 보장하지 않습니다.")
 
 
+class _StartedImage(BaseModel):
+    image: str = Field(description="이번 빌드에서 로컬 Docker에 로드한 실행 이미지 태그.")
+    log: str = Field(description="로컬 빌드 로그 파일 경로. 앱 실행 로그가 아닙니다.")
+    container: str = Field(description="로그 조회, 수동 HTTP 호출, 제거에 사용할 정확한 컨테이너 이름.")
+    state: str = Field(description="기동 직후 Docker 상태. running은 앱이 준비됐음을 뜻하지 않습니다.")
+    base_url: str | None = Field(description="실행 중인 컨테이너의 루프백 HTTP 주소. 동봉된 Tomcat 레시피는 ROOT 배포이므로 별도 컨텍스트 접두사 없이 앱 요청 경로를 붙입니다.")
+
+
 class _NeedsInput(BaseModel):
     status: Literal["needs_input"]
     questions: dict[str, str] = Field(description="입력이 필요한 필드 이름과 사용자에게 보여줄 질문.")
     instructions: str = Field(description="질문을 처리하고 기동 도구를 다시 호출하는 데 필요한 안내.")
 
 
-class _RunResult(RootModel[_NeedsInput | _StartedContainer]):
+class _RunResult(RootModel[_NeedsInput | _StartedContainer | _StartedImage]):
     model_config = ConfigDict(json_schema_extra={"type": "object"})
 
 
@@ -104,7 +114,7 @@ def build_artifact(
 
 def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None, as_image=False):
     if as_image and dockerfile is None:
-        raise ValueError("--as-image requires -f/--file with an image Dockerfile.")
+        raise ValueError("Image mode requires a dockerfile path (CLI: -f/--file).")
     output = load_image if as_image else export_jar
     return local_server.start(lambda: _build(repo, dockerfile, overlay_dir, output=output), repo=repo, caller=caller,
                               session_id=session_id, not_root=not_root, profile=profile, as_image=as_image)
@@ -117,20 +127,32 @@ def build_and_run(
     dockerfile: Annotated[str | None, _DOCKERFILE] = None,
     session_id: Annotated[str | None, Field(description="컨테이너 이름에 넣을 공개 가능한 클라이언트 세션 식별자. 모르면 생략합니다.")] = None,
     overlay_dir: Annotated[str | None, _OVERLAY] = None,
-    profile: Annotated[str | None, Field(description="이번 앱 실행에만 적용할 Spring 프로필. 빌드 옵션이 아니며 호스트 환경변수를 수정하지 않습니다. 생략 시 G1_PROFILE 또는 local입니다.")] = None,
+    profile: Annotated[str | None, Field(description="JAR 실행에만 적용할 Spring 프로필. 생략 시 G1_PROFILE 또는 local입니다. 이미지 방식에서는 주입하지 않으므로 앱 설정 또는 오버레이로 지정합니다.")] = None,
     overlay_mode: Annotated[Literal["none", "directory"] | None, Field(
         description="생략하면 needs_input과 질문만 반환하며 빌드하지 않습니다. none은 오버레이 없이 실행(overlay_dir 생략), "
                     "directory는 이번 실행에 확인된 overlay_dir를 적용합니다."
     )] = None,
+    as_image: Annotated[bool | None, Field(
+        description="생략하면 needs_input으로 실행 방식을 질문하며 빌드하지 않습니다. as_image: false는 기존 JAR 방식, as_image: true는 Docker 이미지 방식입니다. "
+                    "Tomcat에 배포하는 웹 앱에는 as_image: true와 실행 이미지용 dockerfile 경로를 지정합니다. "
+                    "이미지의 CMD/ENTRYPOINT를 그대로 실행하며 JAR용 profile을 주입하지 않습니다."
+    )] = None,
 ) -> _RunResult:
     """현재 소스를 빌드하고 Docker에서 실행합니다. 선행 빌드는 필요 없습니다.
-    대화형 첫 호출은 overlay_mode 없이 보내고, needs_input이면 사용자 답변 후 다시 호출합니다.
+    대화형 첫 호출은 as_image와 overlay_mode 없이 보내고, needs_input이면 사용자 답변 후 다시 호출합니다.
     자동 HTTP 확인은 하지 않습니다. 후속 작업에는 성공 응답의 container 이름을 사용합니다."""
     if overlay_mode == "none" and overlay_dir is not None:
         raise ValueError("Omit overlay_dir when overlay_mode is 'none'.")
     questions = {}
     if not repo or not repo.strip():
         questions["repo"] = "서버를 실행하기 위해 프로젝트 경로를 입력해 주세요."
+    if as_image is None:
+        questions["as_image"] = (
+            "as_image 값을 선택해 주세요: as_image: false는 기존 JAR 방식, "
+            "as_image: true는 Docker 이미지 방식입니다. Tomcat에 배포하는 웹 앱에는 as_image: true를 권장합니다."
+        )
+    if as_image is True and not (dockerfile or "").strip():
+        questions["dockerfile"] = "이미지로 빌드할 Dockerfile의 로컬 경로를 입력해 주세요. Tomcat 웹 앱용으로 도구 폴더의 Dockerfile.tomcat을 사용할 수 있습니다."
     if overlay_mode is None or (overlay_mode == "directory" and not (overlay_dir or "").strip()):
         questions["overlay_dir"] = (
             "프로젝트 파일 일부를 덮어쓰려면, 원본과 같은 디렉터리 구조로 파일을 모아 둔 폴더 경로를 입력해 주세요. "
@@ -143,15 +165,18 @@ def build_and_run(
             "instructions": (
                 "아직 빌드하거나 실행하지 않았습니다. repo가 비어 있으면 현재 작업 중인 앱 프로젝트가 하나로 명확할 때만 "
                 "그 루트 절대 경로를 사용하세요. 불명확하면 repo 질문부터 하고 답을 기다리세요. "
+                "as_image 질문이 있으면 as_image: false(기존 JAR 방식) 또는 as_image: true(이미지 방식)를 선택하도록 묻고 답을 기다리세요. "
+                "Tomcat에 배포하는 웹 앱에는 as_image: true를 권장하되 사용자 선택 없이 확정하지 마세요. "
+                "이미지 방식은 dockerfile 경로도 확인하세요. 도구의 Dockerfile.tomcat을 쓰려면 그 절대 경로를 전달하세요. "
                 "오버레이 질문이 있으면 별도로 묻고 이번 실행의 사용자 응답을 기다리세요. 이미 경로가 주어졌으면 "
                 "그 경로를 사용할지 확인하세요. 이전 요청의 오버레이는 재사용하지 마세요. 취소하면 다시 호출하지 마세요. "
-                "같은 도구를 다시 호출할 때 기존 인수와 repo를 전달하세요. 오버레이를 사용하지 않으면 overlay_mode='none'을 "
+                "같은 도구를 다시 호출할 때 확인된 as_image, dockerfile과 기존 인수, repo를 전달하세요. 오버레이를 사용하지 않으면 overlay_mode='none'을 "
                 "전달하고 overlay_dir는 빼세요. 사용하면 overlay_mode='directory'와 확인된 overlay_dir를 전달하세요. "
                 "사용자가 로그도 요청했다면 기동 성공 후 반환된 container 이름으로 docker logs --tail 30을 실행해 요약하세요."
             ),
         })
     return _RunResult.model_validate(_start(repo, caller="mcp", session_id=session_id, not_root=not_root,
-                                            dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile))
+                                            dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile, as_image=as_image))
 
 
 @MCP.tool(title="HTTP 상태 조회", annotations=ToolAnnotations(readOnlyHint=False), structured_output=True)

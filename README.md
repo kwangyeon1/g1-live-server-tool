@@ -1,4 +1,4 @@
-# g1server JAR 간편 실행
+# g1server 로컬 실행: JAR 또는 Tomcat 웹 앱
 
 `--repo`로 지정한 **현재 로컬 폴더**를 그대로 Docker 빌드 컨텍스트로 사용한다. Git 저장소일 필요는 없다.
 
@@ -63,9 +63,27 @@ cd g1-live-server-tool
 uv run --script build.py start --help
 ```
 
+### Tomcat 웹 앱: 이미지 빌드 후 실행
+
+도구 폴더에서 기존 `start`에 `--as-image`와 이미지용 `-f`를 붙인다. `--repo`에는 Eclipse 워크스페이스가 아니라 `src/main`이 있는 앱 루트를 지정한다.
+
+```powershell
+$run = uv run --script build.py start --repo 'C:\work\webapp' -f .\Dockerfile.tomcat --as-image | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Tomcat 기동 실패: 오류에 표시된 빌드 로그를 확인하세요.' }
+$run | Select-Object image, container, state, base_url, log
+```
+
+`Dockerfile.tomcat` 하나로 Java 8 소스를 컴파일하고 XML 등 리소스를 새 `WEB-INF/classes`에 모은 뒤 Tomcat 9의 `webapps/ROOT/`에 배치한다. 기존 `src/main/webapp/WEB-INF/classes`나 그 안의 logback 파일을 되복사하지 않는다. Buildx는 완성된 이미지를 고유 태그로 로컬 Docker에 로드하고, 서버는 그 이미지의 `catalina.sh run`으로 실행한다. JAR 내보내기나 별도의 `Dockerfile.webapp`은 필요 없다.
+
+`base_url`은 `http://127.0.0.1:<자동 배정 포트>`까지다. 동봉된 Tomcat 레시피는 ROOT 배포이므로 접속 URL과 `api` 요청에 앱 경로를 그대로 사용한다. 예를 들어 앱 매핑이 `/exps/security/login.do`이면 `base_url` 뒤에 그 경로를 한 번만 붙인다. `running`은 컨테이너 상태이지 앱 준비 확인이 아니다. `stop`은 컨테이너만 제거한다. 로컬 이미지는 필요 없을 때 `docker image rm <반환된 image>`로 정리한다.
+
+Tomcat 설정은 앱의 `src/main/webapp/WEB-INF/web.xml`을 사용한다. BMS 설정을 선택하려면 `--overlay-dir`에 같은 상대 경로와 **실제 사용할 파일명**으로 설정을 둔다. `_BMS` 파일 자동 선택이나 `G1_PROFILE` 적용은 하지 않는다. 설정은 최종 이미지와 빌드 캐시에 남을 수 있으므로 비밀값이 포함된 이미지를 공유하지 않는다. 선택 사항 `--not-root`는 Tomcat을 UID/GID 10001로 실행한다.
+
+앱 소스의 컴파일 오류는 도구가 자동 보정하지 않는다. 원본을 직접 수정하지 않으려면 필요한 수정을 적용한 현재 버전의 파일을 repo와 같은 상대 경로로 오버레이에 배치한다. 소스가 갱신되면 오래된 오버레이가 나중 변경을 덮어쓰지 않도록 제거하거나 갱신한다.
+
 ### 다른 Dockerfile로 실행하기
 
-빠른 실행 대신 `start -f`로 사용할 Dockerfile을 고른다. 지정한 Dockerfile로 새로 빌드한 뒤 실행한다. Dockerfile의 최종 단계는 실행 가능한 JAR 하나를 루트에 내보내야 한다.
+JAR 방식은 `start -f`로 다른 Dockerfile을 선택해도 최종 단계가 루트에 실행 가능한 JAR 하나를 내보내야 한다. Tomcat 같은 실행 이미지는 `start -f <Dockerfile> --as-image`로 선택한다. 파일명으로 실행 방식을 자동 판단하지 않는다.
 
 **Windows (PowerShell)**
 ```powershell
@@ -108,17 +126,17 @@ uv run --script build.py build --repo "<소스 폴더 경로>"
 
 ### 빌드 옵션
 
-- `--repo`는 기본 빌드 컨텍스트다. 레시피는 **항상 도구에 동봉된 Dockerfile이 기본**이며, repo에 Dockerfile이 있어도 자동으로 사용하지 않는다. `-f/--file`은 레시피만 바꾼다. 옵션의 상대 경로는 명령을 실행한 폴더 기준이다.
+- `--repo`는 기본 빌드 컨텍스트다. 기본은 도구의 JAR용 `Dockerfile`이며 repo의 레시피를 자동 선택하지 않는다. `start --as-image`는 이미지용 `-f/--file`이 필수다. 옵션의 상대 경로는 실행 폴더 기준이다.
 - `--overlay-dir`는 선택 사항이다. `-f`로 지정한 Dockerfile에서도 오버레이를 적용하려면 소스 복사 뒤 `COPY --from=overrides --chown=10001:10001 / /work/`를 추가한다.
-- 기본 컨텍스트에는 미커밋·미추적 파일도 포함될 수 있다. `.git/`, `.gradle/`, `build/`, `install/`, `src/test/`, 개인 키 등 불필요하거나 민감한 입력은 소스 폴더의 `.dockerignore`로 제외한다. `.gitignore`는 Docker에 적용되지 않는다.
-- **출력 계약:** 동봉된 로컬 레시피는 JDK 11에서 소스 폴더의 `gradlew clean bootJar`를 실행한다. 다른 Dockerfile을 선택하면 최종 단계가 루트에 실행 가능한 JAR 하나를 내보내야 한다(예: `FROM scratch` 다음 `COPY --from=builder /work/build/libs/*.jar /`). 일반 서버 이미지를 `docker run`하는 모드가 아니다.
-- `build`는 JAR만 내보내고, `start`는 그 JAR를 Java 11 컨테이너로 한 번 실행한다. 앱 종류를 판별하거나 HTTP 응답을 기다리지 않는다. 빌드 결과에는 `jars`와 `log`가 있다.
+- 컨텍스트에는 미커밋·미추적 파일도 포함될 수 있다. 소스 폴더의 `.dockerignore`로 불필요한 파일을 제외한다. Tomcat 레시피는 기존 `WEB-INF/classes`를 복사하지 않는다. `.gitignore`는 Docker에 적용되지 않는다.
+- **출력 계약:** `build`는 JAR만 내보내며, `start`도 기본은 JAR를 Java 11 컨테이너에서 실행한다. `start --as-image`는 지정한 Dockerfile을 로컬 이미지로 로드하고 그 이미지의 CMD/ENTRYPOINT를 실행한다.
+- JAR 결과는 `jars`·`log`, 이미지 결과는 `image`·`log`다. 앱 종류를 자동 판별하거나 HTTP 응답을 기다리지 않는다.
 
 ## 확인·종료·다음 변경 반영
 
 `start`는 빌드 결과와 `container`, Docker 상태 스냅샷 `state`, 실행 중일 때 할당된 `base_url`을 반환한다. `running`은 앱 준비나 작업 완료를 보장하지 않는다. 포트에 HTTP 서버가 없어도 시작한 컨테이너를 삭제하지 않는다.
 
-CLI `start`가 출력한 JSON은 해당 실행의 `artifacts/<실행 ID>/start.txt`에도 UTF-8로 저장된다. `build.log`와 같은 폴더에 있으며 서버 콘솔 로그와는 별개다.
+CLI `start`가 출력한 JSON은 해당 실행의 `artifacts/<실행 ID>/start.txt`에도 UTF-8로 저장된다. JAR·이미지 방식 모두 같으며, `build.log` 및 서버 콘솔 로그와는 별개다.
 
 ```powershell
 $run.container
@@ -171,38 +189,46 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 > 프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘.
 
-첫 `build_and_run` 호출에 `overlay_mode`가 없으면 MCP는 **빌드하지 않고** `needs_input`과 질문 지침을 반환한다. 에이전트는 대상 앱이 명확하면 그 루트를 사용하고 오버레이만 묻는다. 불명확하면 프로젝트 경로부터 묻는다. 덮어쓸 파일이 없으면 **없음**이라고 답한다. 에이전트는 응답에 맞춰 같은 도구를 다시 호출한다. 두 호출 사이에 서버가 상태를 저장하지 않는다.
+첫 `build_and_run` 호출에 `as_image` 또는 `overlay_mode`가 없으면 MCP는 빌드하지 않고 `needs_input`을 반환한다. 에이전트는 프로젝트 경로, 실행 방식, 이미지용 Dockerfile 경로, 오버레이 순서로 필요한 질문을 각각 묻고 답을 기다린다. `as_image: false`는 기존 JAR 방식, `as_image: true`는 이미지 방식이며 Tomcat에 배포하는 웹 앱에는 `as_image: true`를 권장한다. 답을 확인한 뒤 같은 도구에 선택값을 유지해 재호출한다. 두 호출 사이에 서버가 상태를 저장하지 않는다.
 
 `local-app-runner`는 특정 저장소 이름을 요구하지 않는다. 현재 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다.
 
-로그를 요청하면 MCP로 기동한 뒤 **방금 반환된 컨테이너**의 콘솔 로그를 조회해 요약한다. 프로필을 명시하면 그 실행의 MCP 인수 `profile`로 전달한다. PowerShell 환경변수는 수정하지 않으며 앱 준비를 기다리거나 HTTP를 자동 호출하지 않는다.
+로그를 요청하면 MCP 기동 후 반환된 컨테이너의 로그만 조회한다. `profile`은 JAR 방식에만 주입한다. 이미지 방식은 앱 설정·오버레이를 사용한다. 환경변수 수정·자동 HTTP 확인·준비 대기는 하지 않는다.
 
 ### 외부 MCP 클라이언트: 도구 직접 호출
 
-stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 호출할 때는 경로와 이번 실행의 오버레이 선택을 JSON으로 명시한다.
+stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 호출은 `as_image`와 이번 실행의 오버레이 선택을 명시한다. MCP를 재연결하면 새 입력·반환 스키마를 확인할 수 있다.
 
 **오버레이를 사용하지 않는 기동:**
 
 ```json
-{"repo":"C:/workspace/e-commerce-daemon","profile":"bms1","overlay_mode":"none"}
+{"repo":"C:/workspace/e-commerce-daemon","as_image":false,"profile":"bms1","overlay_mode":"none"}
 ```
 
 **오버레이를 사용하는 기동:**
 
 ```json
-{"repo":"C:/workspace/e-commerce-daemon","profile":"bms1","overlay_mode":"directory","overlay_dir":"C:/local/daemonConfigDir"}
+{"repo":"C:/workspace/e-commerce-daemon","as_image":false,"profile":"bms1","overlay_mode":"directory","overlay_dir":"C:/local/daemonConfigDir"}
 ```
 
-MCP는 `repo`와 오버레이 선택이 있어야 기동한다. `needs_input`은 대화 지침이며, 별도 MCP 입력 폼이나 실제 사용자 응답 여부를 검증하는 기능은 아니다. 이미 값을 아는 직접 호출 클라이언트는 위 인수로 한 번에 실행할 수 있다.
+MCP는 `repo`, `as_image`, 오버레이 선택이 있어야 기동한다. `as_image: true`는 `dockerfile` 경로도 필수다. `needs_input`은 대화 지침이며 실제 사용자 응답을 검증하는 기능은 아니다. 값을 이미 확인한 직접 호출 클라이언트는 한 번에 실행할 수 있다.
 
-JAR만 필요하면 `build_artifact`에 `repo`와 필요 시 `overlay_dir`을 전달한다. 다른 Dockerfile은 `dockerfile`로 지정한다. CLI 명령은 변경되지 않았다. 로그는 `build_and_run`이 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `http_get`에 `container`와 `path`를, 컨테이너 종료·제거는 `remove_container`에 `container`를 전달한다.
+**Tomcat 웹 앱의 이미지 기동도 같은 `build_and_run`을 사용한다:**
+
+```json
+{"repo":"C:/work/webapp","as_image":true,"dockerfile":"C:/tools/local-app-runner/Dockerfile.tomcat","overlay_mode":"none"}
+```
+
+외부 DB·앱 설정이나 현재 소스의 컴파일 보정이 필요하면 확인된 `overlay_dir`과 `overlay_mode: "directory"`를 사용한다. `as_image`는 이미지 기동 선택일 뿐 앱 설정·소스를 자동 수정하지 않는다.
+
+JAR만 필요하면 `build_artifact`에 `repo`와 필요 시 `overlay_dir`을 전달한다. 다른 JAR 레시피는 `dockerfile`로 지정한다. 로그는 기동 도구가 반환한 이름으로 `docker logs --tail 30 <이름>`을 실행한다(별도 MCP 로그 도구 없음). 수동 HTTP 조회는 `http_get`에 `container`와 `path`를, 컨테이너 종료·제거는 `remove_container`에 `container`를 전달한다.
 
 MCP의 `tools/list`에는 현재 입력·반환 스키마와 표시 제목이 포함된다. 반환값은 `structuredContent`에 담기며 기존 JSON 텍스트도 유지된다.
 
 | 도구 | 반환 필드 |
 | --- | --- |
 | `build_artifact` | `jars`, `log` |
-| `build_and_run` | 입력 대기: `status: "needs_input"`, `questions`, `instructions` / 기동 결과: `jars`, `log`, `container`, `state`, `base_url` |
+| `build_and_run` | 입력 대기: `status: "needs_input"`, `questions`, `instructions` / JAR 결과: `jars`, `log`, `container`, `state`, `base_url` / 이미지 결과: `image`, `log`, `container`, `state`, `base_url` |
 | `http_get` | `container`, `url`, `status` (HTTP 상태 코드) |
 | `remove_container` | `container`, `stopped` (지정한 컨테이너를 제거했는지 여부) |
 
@@ -212,4 +238,4 @@ MCP의 `tools/list`에는 현재 입력·반환 스키마와 표시 제목이 �
 
 - 신뢰하고 검토한 소스·Dockerfile·개발 설정만 사용한다. Gradle 코드와 실행 앱은 빌드 및 실행에 사용한 설정을 읽을 수 있다. **빌드 컨텍스트·결과 JAR·빌더 캐시·로그는 민감할 수 있다.** 비밀 파일은 컨텍스트나 저장소에 넣지 않는다.
 - 개발 서비스(DB·Redis 등)는 컨테이너 안에서 접근 가능해야 한다. 호스트 PC의 서비스는 Docker Desktop에서 `host.docker.internal` 사용을 검토한다. 운영 연결·외부 전송은 사용자가 제공한 파일에서 비활성화한다.
-- Spring 프로필 우선순위는 MCP `profile` → 기동 프로세스가 상속한 `G1_PROFILE` → `local`이다. CLI는 이전과 같이 실행 전 Windows에서 `$env:G1_PROFILE = 'bms1'`, Linux에서 `export G1_PROFILE=bms1`로 설정한다. 수동 API 경로에 접두사가 필요하면 호출자가 경로에 포함한다.
+- JAR 실행의 Spring 프로필 우선순위는 MCP `profile` → 기동 프로세스가 상속한 `G1_PROFILE` → `local`이다. CLI는 실행 전 Windows에서 `$env:G1_PROFILE = 'bms1'`, Linux에서 `export G1_PROFILE=bms1`로 설정한다. Tomcat은 앱 설정을 그대로 사용한다.
