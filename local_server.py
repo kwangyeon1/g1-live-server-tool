@@ -74,20 +74,26 @@ def stop(container):
     return {"stopped": bool(cid), "container": container}
 
 
-def start(build, *, repo, caller, session_id=None, not_root=False, profile=None):
-    if profile is None:
-        profile = os.environ.get("G1_PROFILE", "local")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
-        raise ValueError("Invalid local profile name.")
+def start(build, *, repo, caller, session_id=None, not_root=False, profile=None, as_image=False):
+    if not as_image:
+        if profile is None:
+            profile = os.environ.get("G1_PROFILE", "local")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", profile):
+            raise ValueError("Invalid local profile name.")
     result = build()
     name = _container_name(repo, caller, session_id)
-    jar = result["jars"][0]
+    if as_image:
+        command = ("--pull=never", result["image"])
+    else:
+        jar = result["jars"][0]
+        command = ("--workdir", "/tmp", "-v", f"{jar}:/opt/g1server.jar:ro",
+                   "eclipse-temurin:11-jre", "java", f"-Dspring.profiles.active={profile}",
+                   "-jar", "/opt/g1server.jar", "--server.port=8080", "--server.address=0.0.0.0",
+                   "--server.ssl.enabled=false", "--server.servlet.context-path=/")
     cid = engine("run", "-d", "--name", name, "--label", MANAGED,
-                 "--user", "10001:10001" if not_root else "0:0", "--workdir", "/tmp",
+                 "--user", "10001:10001" if not_root else "0:0",
                  "--cap-drop=ALL", "--security-opt=no-new-privileges", "-p", "127.0.0.1::8080",
-                 "-v", f"{jar}:/opt/g1server.jar:ro", "eclipse-temurin:11-jre", "java",
-                 f"-Dspring.profiles.active={profile}", "-jar", "/opt/g1server.jar", "--server.port=8080",
-                 "--server.address=0.0.0.0", "--server.ssl.enabled=false", "--server.servlet.context-path=/", timeout=240)
+                 *command, timeout=240)
     # Docker state is a snapshot, not an HTTP or application readiness check.
     try:
         state = engine("inspect", "-f", "{{.State.Status}}", cid)

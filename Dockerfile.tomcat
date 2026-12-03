@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.19
+FROM scratch AS overrides
+FROM eclipse-temurin:8-jdk AS build
+WORKDIR /work/src/main
+COPY --exclude=**/WEB-INF/classes src/main/ ./
+# Optional named context: files in overrides use repository-relative paths.
+COPY --from=overrides --exclude=.git --exclude=**/.git --exclude=src/main/webapp/WEB-INF/classes / /work/
+
+# Assemble the exploded app in place; WEB-INF/classes is new, never Eclipse output.
+# Legacy sources import JDK 8 internals (sun.misc and sun.util.calendar).
+RUN set -eu; \
+    classes="$PWD/webapp/WEB-INF/classes"; \
+    mkdir "$classes"; \
+    find java -type f -name '*.java' -printf '"%p"\n' > /tmp/sources.txt; \
+    javac -encoding UTF-8 -XDignore.symbol.file -classpath 'webapp/WEB-INF/lib/*' \
+        -d "$classes" @/tmp/sources.txt; \
+    cp -a resources/. "$classes/"; \
+    (cd java && find . -type f ! -name '*.java' -exec cp --parents -t "$classes" -- {} +); \
+    rm webapp/WEB-INF/lib/javax.servlet-api-3.0.1.jar \
+       webapp/WEB-INF/lib/javax.servlet.jsp-api-2.3.3.jar \
+       webapp/WEB-INF/lib/javax.websocket-api-1.1.jar; \
+    chmod -R a+rX webapp
+
+FROM tomcat:9.0-jdk8-temurin
+# Both source Logback configurations must also be able to open their log files
+# when the runner selects --user 10001:10001 (C:/... is relative on Linux).
+RUN install -d -o 10001 -g 10001 -m 0750 temp work logs \
+        'C:/EXPS/deploy/logs' /logs/g1logis-express-web
+COPY --from=build /work/src/main/webapp/ /usr/local/tomcat/webapps/exps/
+CMD ["catalina.sh", "run"]

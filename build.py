@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["mcp==1.30.0"]
 # ///
-"""No arguments: MCP over stdio. Subcommands: build, start, api, stop."""
+"""No arguments: MCP over stdio. Subcommands: build, start, run-image, api, stop."""
 import argparse
 from functools import partial
 import json
@@ -16,7 +16,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
-from build_output import ROOT, build_log, export_jar
+from build_output import ROOT, build_log, export_jar, load_image
 import local_server
 
 
@@ -75,7 +75,7 @@ class _RemoveResult(BaseModel):
     stopped: bool = Field(description="제거했다면 true, 해당 이름의 관리 컨테이너가 없었다면 false.")
 
 
-def _build(repo, dockerfile=None, overlay_dir=None):
+def _build(repo, dockerfile=None, overlay_dir=None, *, output=export_jar):
     if not repo or "://" in repo:
         raise ValueError("Supply a local directory for --repo.")
     context = Path(repo).resolve()
@@ -89,7 +89,7 @@ def _build(repo, dockerfile=None, overlay_dir=None):
         if not overlay_dir or not (overlay := Path(overlay_dir).resolve()).is_dir():
             raise ValueError("Supply an existing local directory for --overlay-dir.")
     with build_log() as (run, stream):
-        return export_jar(context, recipe, run, stream, overlay)
+        return output(context, recipe, run, stream, overlay)
 
 
 @MCP.tool(title="빌드만", annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False), structured_output=True)
@@ -102,9 +102,12 @@ def build_artifact(
     return _BuildResult.model_validate(_build(repo, dockerfile, overlay_dir))
 
 
-def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None):
-    return local_server.start(lambda: _build(repo, dockerfile, overlay_dir), repo=repo, caller=caller,
-                              session_id=session_id, not_root=not_root, profile=profile)
+def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None, as_image=False):
+    if as_image and dockerfile is None:
+        raise ValueError("--as-image requires -f/--file with an image Dockerfile.")
+    output = load_image if as_image else export_jar
+    return local_server.start(lambda: _build(repo, dockerfile, overlay_dir, output=output), repo=repo, caller=caller,
+                              session_id=session_id, not_root=not_root, profile=profile, as_image=as_image)
 
 
 @MCP.tool(title="빌드 후 실행", annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False), structured_output=True)
@@ -166,6 +169,13 @@ def remove_container(container: Annotated[str, _CONTAINER]) -> _RemoveResult:
     return _RemoveResult.model_validate(local_server.stop(container))
 
 
+def _run_image(image):
+    cid = local_server.engine("run", "-d", "--pull=never", "--label", local_server.MANAGED,
+                              "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                              "-p", "127.0.0.1::8080", "--", image)
+    return {"container": local_server.engine("inspect", "-f", "{{.Name}}", cid).lstrip("/")}
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's message can contain raw tokens, including credentialed URLs.
@@ -183,13 +193,15 @@ def _cli():
         command.add_argument("--overlay-dir", help="Local overrides context; overlay files at matching repo-relative paths during build")
         if name == "start":
             command.add_argument("--not-root", action="store_true", help="Run the server as UID/GID 10001 instead of container root")
+            command.add_argument("--as-image", action="store_true", help="Build and run the image from -f instead of exporting a JAR")
+    commands.add_parser("run-image").add_argument("--image", required=True, help="Run an already-built local image on container port 8080")
     api = commands.add_parser("api")
     api.add_argument("--container", required=True, help="Exact container name returned by start")
     api.add_argument("--path", required=True, help="URL-encoded request path, optionally with a query")
     commands.add_parser("stop").add_argument("--container", required=True, help="Exact container name returned by start")
     args = vars(parser.parse_args())
     name = args.pop("command")
-    actions = {"build": _build, "start": partial(_start, caller="local"),
+    actions = {"build": _build, "start": partial(_start, caller="local"), "run-image": _run_image,
                "api": local_server.call_api, "stop": local_server.stop}
     try:
         result = actions[name](**args)
