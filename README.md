@@ -132,7 +132,7 @@ uv run --script build.py build --repo "<소스 폴더 경로>"
 - **출력 계약:** `build`는 JAR만 내보내며, `start`도 기본은 JAR를 Java 11 컨테이너에서 실행한다. `start --run-docker-webapp` 또는 `start --as-image -f <Dockerfile>`은 선택한 Dockerfile을 로컬 이미지로 로드하고 그 이미지의 CMD/ENTRYPOINT를 실행한다.
 - JAR 결과는 `jars`·`log`, 이미지 결과는 `image`·`log`다. 앱 종류를 자동 판별하거나 HTTP 응답을 기다리지 않는다.
 - **고정 호스트 포트:** CLI `start`·`run-image`에 `--port 8090`, MCP `build_and_run`에 `"port": 8090`을 지정하면 `127.0.0.1:8090:8080`으로 연결한다. 생략하면 기존 `127.0.0.1::8080`을 유지해 Docker가 호스트 포트를 자동 배정한다. 범위는 1~65535이며 컨테이너 내부 포트는 바뀌지 않는다. 포트 충돌은 Docker 오류로 반환하고 다른 포트로 자동 전환하지 않는다. JAR·실행 이미지·webapp 모두 동일하다.
-- **MCP 포트 안내:** 실행 전에 클라이언트가 고정 호스트 포트가 필요한지 한 번 묻는다. 번호를 답하면 `port`에 전달하고, 자동 배정을 선택하면 생략한다. 초기 MCP 안내·`port` 설명에 이 지침을 제공하며, `needs_input` 응답에도 `port`가 없으면 질문 힌트를 붙인다. 이미 번호나 자동 배정을 선택했다면 다시 묻지 않는다. 서버가 포트 응답을 필수로 요구하지는 않으며 CLI의 생략 동작도 그대로다.
+- **MCP 포트 안내:** 실행 전에 이번 요청의 포트 선택이 없으면 클라이언트가 “네트워크 연결은 자동 포트 배정, 고정 포트 번호, host(호스트 네트워크 공유) 중 무엇을 사용할까요?”라고 질문한다. 고정 포트 필요 여부만 묻지 말고 host도 선택지로 제시한다. 번호를 답하면 `port`에 전달하고, 자동 배정을 선택하면 생략하며, host를 선택하면 `"port": "host"`를 전달한다. 컨테이너에서 localhost로 호스트에 공개된 서비스에 연결해야 할 때 host를 검토하되 사용자 선택 없이 자동 적용하지 않는다. host 선택 시 아래 사용 조건과 호스트 8080 충돌·노출 범위 주의를 안내한다. 초기 MCP 안내·`port` 설명에 이 지침을 제공하며, `needs_input` 응답에도 `port`가 없으면 질문 힌트를 붙인다. 서버가 포트 응답을 필수로 요구하지는 않으며 CLI의 생략 동작도 그대로다.
 - **호스트 네트워크:** CLI `--port host`, MCP `"port": "host"`는 `-p` 대신 Docker의 `--network host`를 사용한다. 별도의 도구 네트워크 옵션은 없다. 웹앱은 `--port host`, 서버는 `--port 8090`으로 실행하면 웹앱의 `localhost:8090`에서 호스트에 공개된 서버를 사용한다. 앱 수신 포트는 변경하지 않으며 이 도구의 이미지 계약대로 8080을 사용해야 한다. host의 `base_url`과 수동 HTTP 조회는 `http://127.0.0.1:8080`을 사용하므로 호스트의 기존 8080과 충돌하지 않아야 한다.
 - **host 사용 조건:** [Docker host networking](https://docs.docker.com/engine/network/drivers/host/)은 Linux Engine 또는 Docker Desktop 4.34 이상의 Linux 컨테이너에서 지원한다. Desktop에서는 Enable host networking을 켜야 하며 Enhanced Container Isolation과 병용할 수 없다. 도구는 설정을 변경하지 않는다. 기존 `-p 127.0.0.1:...`의 루프백 전용 노출을 보장하지 않으므로 앱 바인딩과 방화벽에 주의한다.
 
@@ -193,17 +193,17 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 > 프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘.
 
-사용자가 실행을 요청하면 이번 요청의 인수와 읽기 허용된 프로젝트 설정으로 명확한 값을 첫 `build_and_run` 호출부터 전달한다. 프로젝트 이름 대신 빌드 결과로 판단한다. 실행 가능한 JAR를 내보내면 `as_image: false`, CMD/ENTRYPOINT로 실행하는 이미지면 `as_image: true`다. 이미 정한 방식을 다시 승인받거나 입력 대기 응답을 받기 위해 값을 일부러 생략하지 않는다.
+사용자가 실행을 요청하면 이번 요청의 인수와 읽기 허용된 프로젝트 설정으로 명확한 값을 첫 `build_and_run` 호출부터 전달한다. 프로젝트 이름 대신 빌드 결과로 판단한다. 실행 가능한 JAR를 내보내면 `as_image: false`, CMD/ENTRYPOINT로 실행하는 이미지면 `as_image: true`다. 입력 대기 응답을 받기 위해 값을 일부러 생략하지 않는다.
 
 필수 값이 부족하면 MCP는 빌드하지 않고 `needs_input`을 반환한다. 에이전트는 아직 모호한 항목만 묶어서 묻고, 재호출 시 기존 인수를 유지한다. 오버레이는 이번 요청에서 지정한 경로 또는 ‘없음’을 재사용하며, 선택하지 않았다면 질문한다. 두 호출 사이에 서버가 상태를 저장하지 않으므로 모든 인수를 다시 전달한다.
 
 webapp 전용 옵션은 `run_docker_webapp: true`다(CLI는 `start --run-docker-webapp`). `dockerfile`을 생략하면 동봉 `Dockerfile.tomcat`을 선택하고, 지정하면 해당 파일을 우선 사용한다. 초기 MCP 안내와 `run_docker_webapp` 입력 설명에는 동봉 파일의 실제 서버 측 경로와 지원 구조가 표시된다. 기존 `as_image: true`와 `dockerfile` 경로 방식도 사용할 수 있으며 webapp 옵션을 추가해도 된다. `run_docker_webapp: true`는 이미지 실행을 포함하므로 `as_image`는 생략하거나 true로 지정한다. 일반 이미지에 webapp 옵션을 자동 적용하지 않는다. 기본 JAR 레시피와 동봉 webapp 레시피 모두 특정 빌드 구조용이며, 모든 프로젝트에 적용하지 않는다.
 
-여러 앱은 대상별 경로와 옵션을 구분하고 확인된 의존 순서를 따른다. 보호 파일 접근 정책은 그대로 지키되, 내용을 읽을 수 없다는 이유만으로 실행 불가나 오버레이 필수를 단정하지 않는다. 알려진 필수 설정 누락이나 빌드 과정의 접근 제한만 구체적으로 확인한다. MCP 지침은 클라이언트의 승인·보호 정책을 대체하지 않는다.
+`repo`, `profile`, `overlay_dir`, `overlay_mode`, `port`, `as_image`, `run_docker_webapp`, `dockerfile`은 프로젝트별로 구분하고 확인된 의존 순서를 따른다. 보호 파일 접근 정책은 그대로 지키되, 내용을 읽을 수 없다는 이유만으로 실행 불가나 오버레이 필수를 단정하지 않는다. 알려진 필수 설정 누락이나 빌드 과정의 접근 제한만 구체적으로 확인한다. MCP 지침은 클라이언트의 승인·보호 정책을 대체하지 않는다.
 
 로그를 요청하면 MCP 기동 후 반환된 컨테이너의 로그만 조회한다. `profile`은 JAR 방식에만 주입한다. 이미지 방식은 앱 설정·오버레이를 사용한다. 환경변수 수정·자동 HTTP 확인·준비 대기는 하지 않는다.
 
-JAR 방식은 실행 호출 전에 클라이언트가 프로필 이름 또는 기본값 사용 여부를 묻는다. 이름을 지정하면 기존 `profile`에 전달하고, 기본값 사용을 선택하면 생략한다. 이미 답한 선택은 다시 묻지 않는다. 기본값은 MCP 서버 프로세스의 `G1_PROFILE`, 없으면 `local`이다. 서버가 프로필 질문을 강제하지는 않는다. 이미지 방식에서는 `profile`을 보내지 않으며 앱 설정·오버레이로 환경을 선택한다. CLI의 환경변수 사용 방식은 바뀌지 않는다.
+MCP의 JAR 방식(`as_image: false`)은 `profile`이 없거나 공백이면 `repo`처럼 `needs_input`으로 실행 프로필을 질문하고 빌드·실행하지 않는다. 사용자가 선택한 이름을 기존 `profile`에 전달한다. 지정할 프로필이 없어 ‘없음’이라고 답하면 `"profile": "없음"`을 전달하며 도구가 환경변수와 무관하게 `local`로 처리한다. 환경변수나 `local`을 임의로 선택해 질문을 건너뛰지 않는다. 이미지 방식에서는 `profile`을 보내지 않으며 앱 설정·오버레이로 환경을 선택한다. CLI의 환경변수와 기본 프로필 사용 방식은 바뀌지 않는다.
 
 ### 외부 MCP 클라이언트: 도구 직접 호출
 
@@ -221,7 +221,7 @@ stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 
 {"repo":"C:/workspace/e-commerce-daemon","as_image":false,"profile":"bms1","overlay_mode":"directory","overlay_dir":"C:/local/daemonConfigDir"}
 ```
 
-MCP는 프로젝트 경로, 실행 방식, 오버레이 선택이 있어야 기동한다. JAR의 `profile`은 선택 인수이며 질문 여부는 클라이언트 지침으로 관리한다. 이미지 실행에는 `run_docker_webapp: true` 또는 `as_image: true`와 별도 `dockerfile`이 필요하다. `needs_input`은 실제 사용자 응답을 검증하는 기능은 아니다. 값을 이미 확인한 직접 호출 클라이언트는 한 번에 실행할 수 있다.
+MCP는 프로젝트 경로, 실행 방식, 오버레이 선택이 있어야 기동하며 JAR 방식은 `profile` 이름 또는 `"없음"` 응답도 필요하다. 누락된 입력은 `needs_input`으로 질문한다. 이미지 실행에는 `run_docker_webapp: true` 또는 `as_image: true`와 별도 `dockerfile`이 필요하며 JAR용 `profile`을 보내지 않는다. `needs_input`은 실제 사용자 응답을 검증하는 기능은 아니다. 값을 이미 확인한 직접 호출 클라이언트는 한 번에 실행할 수 있다.
 
 **지원 구조에 맞는 webapp은 전용 레시피를 선택한다:**
 
@@ -235,10 +235,10 @@ MCP는 프로젝트 경로, 실행 방식, 오버레이 선택이 있어야 기�
 {"repo":"C:/work/app","as_image":true,"dockerfile":"C:/work/app/Dockerfile","overlay_mode":"none"}
 ```
 
-**JAR 프로필을 기본값으로 사용하겠다고 답했다면 `profile`을 생략한다:**
+**지정할 JAR 프로필이 ‘없음’이라고 답했다면 local로 실행한다:**
 
 ```json
-{"repo":"C:/work/service","as_image":false,"overlay_mode":"none"}
+{"repo":"C:/work/service","as_image":false,"profile":"없음","overlay_mode":"none"}
 ```
 
 외부 DB·앱 설정이나 현재 소스의 컴파일 보정이 필요하면 확인된 `overlay_dir`과 `overlay_mode: "directory"`를 사용한다. `as_image`는 이미지 기동 선택일 뿐 앱 설정·소스를 자동 수정하지 않는다.
@@ -260,4 +260,4 @@ MCP의 `tools/list`에는 현재 입력·반환 스키마와 표시 제목이 �
 
 - 신뢰하고 검토한 소스·Dockerfile·개발 설정만 사용한다. Gradle 코드와 실행 앱은 빌드 및 실행에 사용한 설정을 읽을 수 있다. **빌드 컨텍스트·결과 JAR·빌더 캐시·로그는 민감할 수 있다.** 비밀 파일은 컨텍스트나 저장소에 넣지 않는다.
 - 개발 서비스(DB·Redis 등)는 컨테이너 안에서 접근 가능해야 한다. 호스트 PC의 서비스는 Docker Desktop에서 `host.docker.internal` 사용을 검토한다. 운영 연결·외부 전송은 사용자가 제공한 파일에서 비활성화한다.
-- JAR 실행의 Spring 프로필 우선순위는 MCP `profile` → 기동 프로세스가 상속한 `G1_PROFILE` → `local`이다. CLI는 실행 전 Windows에서 `$env:G1_PROFILE = 'bms1'`, Linux에서 `export G1_PROFILE=bms1`로 설정한다. Tomcat은 앱 설정을 그대로 사용한다.
+- MCP의 JAR 실행은 사용자가 확인한 `profile` 이름 또는 `"없음"`을 명시해야 한다. `"없음"`은 환경변수와 무관하게 `local`로 처리한다. CLI의 JAR 실행은 기동 프로세스가 상속한 `G1_PROFILE`, 없으면 `local`을 사용한다. CLI는 실행 전 Windows에서 `$env:G1_PROFILE = 'bms1'`, Linux에서 `export G1_PROFILE=bms1`로 설정한다. 이미지 방식은 앱 설정을 그대로 사용한다.

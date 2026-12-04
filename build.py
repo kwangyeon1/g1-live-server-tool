@@ -40,32 +40,35 @@ _IMAGE_RECIPE_GUIDANCE = (
     else "이 설치에는 webapp 전용 동봉 레시피가 없습니다. as_image=true와 실행 이미지용 dockerfile 경로를 사용하세요."
 )
 _PORT_GUIDANCE = (
-    "실행 전에 이번 요청의 포트 선택이 없으면 '브라우저 접속에 사용할 고정 호스트 포트가 필요한가요? "
-    "필요하면 번호를 알려 주세요. 없으면 자동 배정합니다.'라고 다른 미확정 항목과 함께 한 번만 질문하세요. "
-    "번호를 답하면 port로 전달하고, 자동 배정을 선택하면 port를 생략하세요. 호스트 네트워크를 요청한 경우에만 port='host'를 전달하세요. "
-    "이미 번호·자동 배정·host를 선택했다면 다시 묻지 마세요. port는 선택 인수이며 필수 입력 검사가 아닙니다. "
-    "host는 앱의 8080 포트를 직접 사용하며 루프백 전용 노출을 보장하지 않습니다. Docker Desktop 4.34 이상에서는 Enable host networking이 필요합니다."
+    "실행 전에 이번 요청의 포트 선택이 없으면 '네트워크 연결은 자동 포트 배정, 고정 포트 번호, "
+    "host(호스트 네트워크 공유) 중 무엇을 사용할까요?'라고 다른 미확정 항목과 함께 질문하세요. "
+    "고정 포트 필요 여부만 묻지 말고 host도 선택지로 제시하세요. "
+    "컨테이너에서 localhost로 호스트에 공개된 서비스에 연결해야 할 때 host를 검토하되, 사용자 선택 없이 자동 적용하지 마세요. "
+    "번호를 답하면 port로 전달하고, 자동 배정을 선택하면 port를 생략하며, host를 선택하면 port='host'를 전달하세요. "
+    "port는 선택 인수이며 필수 입력 검사가 아닙니다. "
+    "host는 -p 없이 앱의 8080 포트를 직접 사용하므로 호스트 8080 충돌과 루프백 전용 노출을 보장하지 않는 점을 안내하세요. "
+    "Docker Desktop 4.34 이상에서는 Enable host networking이 필요하며 도구가 설정을 변경하지 않습니다."
 )
 
 _RUN_GUIDANCE = (
     "사용자가 빌드·실행을 요청한 대상에 build_and_run을 사용하세요. 별도 선행 빌드는 필요 없습니다. "
-    "명시된 실행 요청에 일반적인 실행 허가를 다시 묻지 않되 클라이언트의 승인·보호 정책을 우회하지 마세요. "
+    "클라이언트의 승인·보호 정책을 우회하지 마세요. "
     "프로젝트 이름이나 프레임워크 이름이 아니라 소스 구조와 빌드·실행 설정으로 방식을 판단하세요. "
     "실행 가능한 JAR를 내보내는 빌드는 as_image: false, CMD/ENTRYPOINT로 실행하는 이미지는 as_image: true입니다. "
     "이번 요청에 명시된 값과 읽기 허용된 설정으로 명확한 repo, as_image, run_docker_webapp, dockerfile을 채워 호출하세요. "
     "webapp 구조가 동봉 레시피 조건에 맞을 때만 run_docker_webapp=true를 안내하세요. 이 옵션은 이미지 실행을 포함합니다. "
     "run_docker_webapp=true는 선택 옵션입니다. as_image=true와 dockerfile을 직접 지정하는 기존 방식도 사용할 수 있습니다. "
     "다른 실행 이미지는 as_image=true와 dockerfile 경로를 사용하세요. "
-    "확인된 값을 일부러 생략하거나 다시 승인받지 말고, 여러 방식이 가능해 판단이 불명확할 때만 질문하세요. "
+    "확인된 값을 일부러 생략하지 말고, 여러 방식이 가능해 판단이 불명확하면 질문하세요. "
     "오버레이는 이번 요청에서 지정한 경로 또는 사용하지 않겠다는 답을 재사용하고, 선택이 없으면 질문하세요. "
-    "JAR 방식은 실행 호출 전에 프로필 선택이 없으면 사용자에게 이름 또는 기본값 사용 여부를 질문하세요. "
-    "이름을 답하면 profile에 전달하고, 기본값 사용을 답하면 profile을 생략하세요. "
-    "생략 시 MCP 서버 프로세스의 G1_PROFILE, 없으면 local을 사용하며 서버가 프로필 질문을 강제하지는 않습니다. "
-    "이번 요청에서 이름이나 기본값 사용을 이미 선택했다면 다시 묻지 마세요. 이미지 방식은 profile을 보내지 말고 앱 설정·오버레이로 환경을 선택하세요. "
+    "JAR 방식은 profile이 없거나 공백이면 repo처럼 needs_input으로 실행 프로필을 질문하며 빌드하지 않습니다. "
+    "사용자가 선택한 이름을 profile로 전달하세요. '없음'이라고 답하면 profile='없음'으로 전달하며 도구가 local로 처리합니다. "
+    "환경변수나 local을 임의로 선택해 질문을 건너뛰지 마세요. "
+    "이미지 방식은 profile을 보내지 말고 앱 설정·오버레이로 환경을 선택하세요. "
     "needs_input은 실행 실패가 아니라 미확정 입력입니다. 반환된 질문 중 아직 해결되지 않은 항목만 묶어서 물으세요. "
     "재호출 시 확인된 인수를 모두 유지하세요. overlay_mode='none'이면 overlay_dir를 빼고, "
     "'directory'이면 확인된 overlay_dir를 전달하세요. 취소하면 실행하지 마세요. "
-    "여러 대상을 요청하면 대상별 repo와 옵션을 구분하세요. 확인된 의존 순서가 있으면 따르되 "
+    "repo, profile, overlay_dir, overlay_mode, port, as_image, run_docker_webapp, dockerfile은 프로젝트별로 구분하세요. 확인된 의존 순서가 있으면 따르되 "
     "실행 중이라는 이유만으로 의존 서비스나 앱의 준비 완료를 단정하지 마세요. "
     "보호 파일을 읽거나 우회하지 마세요. 내용을 읽지 못했다는 이유만으로 빌드·실행 불가나 오버레이 필수를 단정하지 마세요. "
     "알려진 필수 설정 누락이나 빌드 과정의 보호 파일 접근 제한이 있으면 해당 제약만 설명하고 질문하세요. "
@@ -179,7 +182,7 @@ def build_and_run(
     dockerfile: Annotated[str | None, _DOCKERFILE] = None,
     session_id: Annotated[str | None, Field(description="컨테이너 이름에 넣을 공개 가능한 클라이언트 세션 식별자. 모르면 생략합니다.")] = None,
     overlay_dir: Annotated[str | None, _OVERLAY] = None,
-    profile: Annotated[str | None, Field(description="JAR 실행용 환경 이름. 실행 전 사용자에게 이름 또는 기본값 사용 여부를 묻고, 이름은 이 인수로 전달합니다. 기본값 사용을 선택하면 생략하며 MCP 서버 프로세스의 G1_PROFILE, 없으면 local을 사용합니다. 이미 답한 선택은 다시 묻지 않습니다. 이미지 방식에서는 사용하지 않습니다.")] = None,
+    profile: Annotated[str | None, Field(description="JAR 실행 프로필 이름. 생략하거나 공백이면 needs_input으로 질문하고 빌드·실행하지 않습니다. '없음'을 전달하면 환경변수와 무관하게 local로 실행합니다. 이미지 방식에서는 보내지 않고 앱 설정·오버레이를 사용합니다.")] = None,
     overlay_mode: Annotated[Literal["none", "directory"] | None, Field(
         description="생략하면 needs_input과 질문만 반환하며 빌드하지 않습니다. none은 오버레이 없이 실행(overlay_dir 생략), "
                     "directory는 이번 실행에 확인된 overlay_dir를 적용합니다."
@@ -198,7 +201,7 @@ def build_and_run(
         Annotated[int, Field(strict=True, ge=1, le=65535)] | Literal["host"] | None,
         Field(description="선택적 호스트 포트: 정수 1~65535는 127.0.0.1:<port>:8080 매핑, 생략은 자동 배정, 'host'는 -p 없이 --network host입니다. "
                           "host에서도 앱은 8080에서 수신해야 합니다. 사용자가 호스트 네트워크를 요청할 때만 선택하며 Docker Desktop에서는 Enable host networking이 필요합니다. "
-                          "실행 전 포트 선택이 없으면 한 번 묻고, 이미 선택했다면 다시 묻지 않습니다.")
+                          "실행 전 포트 선택이 없으면 자동 배정·고정 포트 번호·host(호스트 네트워크 공유)를 모두 제시해 질문합니다. host를 자동 적용하지 않습니다.")
     ] = None,
 ) -> _RunResult:
     """현재 소스를 빌드하고 Docker에서 실행합니다. 선행 빌드는 필요 없습니다.
@@ -213,6 +216,8 @@ def build_and_run(
     recipe = _start_recipe(dockerfile, run_docker_webapp)
     if as_image is True and profile is not None:
         raise ValueError("Image mode uses application settings or overlays, not profile.")
+    if as_image is False and profile is not None and profile.strip() == "없음":
+        profile = "local"
     questions = {}
     if not repo or not repo.strip():
         questions["repo"] = "실행할 프로젝트의 로컬 루트 경로가 필요합니다. 현재 요청에서 대상이 명확하면 해당 절대 경로를 전달해 주세요."
@@ -221,6 +226,8 @@ def build_and_run(
             "빌드 결과가 실행 가능한 JAR이면 as_image: false, 실행 이미지이면 as_image: true입니다. "
             "확인된 빌드·실행 설정으로 판단하고, 불명확하면 사용자에게 사용할 방식을 질문해 주세요."
         )
+    if as_image is False and not (profile or "").strip():
+        questions["profile"] = "실행할 프로필 이름을 입력해 주세요(예: local). 지정할 프로필이 없으면 '없음'이라고 답해 주세요. '없음'은 local로 실행합니다."
     if as_image is True and not (recipe or "").strip():
         questions["dockerfile"] = (
             "실행 이미지용 Dockerfile의 로컬 절대 경로를 입력해 주세요. "
