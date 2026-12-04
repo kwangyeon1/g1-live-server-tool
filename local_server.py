@@ -41,6 +41,9 @@ def _managed_id(container):
 
 
 def _port(cid):
+    if engine("inspect", "-f", "{{.HostConfig.NetworkMode}}", cid) == "host":
+        # The runner's application port remains 8080 without Docker port mapping.
+        return 8080
     binding = engine("port", cid, "8080/tcp")
     match = re.fullmatch(r"127\.0\.0\.1:(\d+)", binding)
     if not match:
@@ -74,14 +77,16 @@ def stop(container):
     return {"stopped": bool(cid), "container": container}
 
 
-def port_binding(port=None):
+def port_args(port=None):
+    if port == "host":
+        return ("--network", "host")
     if port is not None and (type(port) is not int or not 1 <= port <= 65535):
-        raise ValueError("port must be an integer between 1 and 65535.")
-    return f"127.0.0.1:{port if port is not None else ''}:8080"
+        raise ValueError("port must be 'host' or an integer between 1 and 65535.")
+    return ("-p", f"127.0.0.1:{port if port is not None else ''}:8080")
 
 
 def start(build, *, repo, caller, session_id=None, not_root=False, profile=None, as_image=False, port=None):
-    binding = port_binding(port)
+    networking = port_args(port)
     if not as_image:
         if profile is None:
             profile = os.environ.get("G1_PROFILE", "local")
@@ -99,7 +104,7 @@ def start(build, *, repo, caller, session_id=None, not_root=False, profile=None,
                    "--server.ssl.enabled=false", "--server.servlet.context-path=/")
     cid = engine("run", "-d", "--name", name, "--label", MANAGED,
                  "--user", "10001:10001" if not_root else "0:0",
-                 "--cap-drop=ALL", "--security-opt=no-new-privileges", "-p", binding,
+                 "--cap-drop=ALL", "--security-opt=no-new-privileges", *networking,
                  *command, timeout=240)
     # Docker state is a snapshot, not an HTTP or application readiness check.
     try:

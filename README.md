@@ -75,7 +75,7 @@ $run | Select-Object image, container, state, base_url, log
 
 `Dockerfile.tomcat` 하나로 Java 8 소스를 컴파일하고 XML 등 리소스를 새 `WEB-INF/classes`에 모은 뒤 Tomcat 9의 `webapps/ROOT/`에 배치한다. 기존 `src/main/webapp/WEB-INF/classes`나 그 안의 logback 파일을 되복사하지 않는다. Buildx는 완성된 이미지를 고유 태그로 로컬 Docker에 로드하고, 서버는 그 이미지의 `catalina.sh run`으로 실행한다. JAR 내보내기나 별도의 `Dockerfile.webapp`은 필요 없다.
 
-`base_url`은 `http://127.0.0.1:<자동 배정 포트>`까지다. 동봉된 Tomcat 레시피는 ROOT 배포이므로 접속 URL과 `api` 요청에 앱 경로를 그대로 사용한다. 예를 들어 앱 매핑이 `/exps/security/login.do`이면 `base_url` 뒤에 그 경로를 한 번만 붙인다. `running`은 컨테이너 상태이지 앱 준비 확인이 아니다. `stop`은 컨테이너만 제거한다. 로컬 이미지는 필요 없을 때 `docker image rm <반환된 image>`로 정리한다.
+`base_url`은 `http://127.0.0.1:<포트>`까지다. `--port`를 생략하면 자동 배정 포트, 숫자로 지정하면 해당 호스트 포트, `--port host`이면 앱 수신 포트인 8080을 사용한다. 동봉된 Tomcat 레시피는 ROOT 배포이므로 접속 URL과 `api` 요청에 앱 경로를 그대로 사용한다. 예를 들어 앱 매핑이 `/exps/security/login.do`이면 `base_url` 뒤에 그 경로를 한 번만 붙인다. `running`은 컨테이너 상태이지 앱 준비 확인이 아니다. `stop`은 컨테이너만 제거한다. 로컬 이미지는 필요 없을 때 `docker image rm <반환된 image>`로 정리한다.
 
 Tomcat 설정은 앱의 `src/main/webapp/WEB-INF/web.xml`을 사용한다. BMS 설정을 선택하려면 `--overlay-dir`에 같은 상대 경로와 **실제 사용할 파일명**으로 설정을 둔다. `_BMS` 파일 자동 선택이나 `G1_PROFILE` 적용은 하지 않는다. 설정은 최종 이미지와 빌드 캐시에 남을 수 있으므로 비밀값이 포함된 이미지를 공유하지 않는다. 선택 사항 `--not-root`는 Tomcat을 UID/GID 10001로 실행한다.
 
@@ -133,6 +133,8 @@ uv run --script build.py build --repo "<소스 폴더 경로>"
 - JAR 결과는 `jars`·`log`, 이미지 결과는 `image`·`log`다. 앱 종류를 자동 판별하거나 HTTP 응답을 기다리지 않는다.
 - **고정 호스트 포트:** CLI `start`·`run-image`에 `--port 8090`, MCP `build_and_run`에 `"port": 8090`을 지정하면 `127.0.0.1:8090:8080`으로 연결한다. 생략하면 기존 `127.0.0.1::8080`을 유지해 Docker가 호스트 포트를 자동 배정한다. 범위는 1~65535이며 컨테이너 내부 포트는 바뀌지 않는다. 포트 충돌은 Docker 오류로 반환하고 다른 포트로 자동 전환하지 않는다. JAR·실행 이미지·webapp 모두 동일하다.
 - **MCP 포트 안내:** 실행 전에 클라이언트가 고정 호스트 포트가 필요한지 한 번 묻는다. 번호를 답하면 `port`에 전달하고, 자동 배정을 선택하면 생략한다. 초기 MCP 안내·`port` 설명에 이 지침을 제공하며, `needs_input` 응답에도 `port`가 없으면 질문 힌트를 붙인다. 이미 번호나 자동 배정을 선택했다면 다시 묻지 않는다. 서버가 포트 응답을 필수로 요구하지는 않으며 CLI의 생략 동작도 그대로다.
+- **호스트 네트워크:** CLI `--port host`, MCP `"port": "host"`는 `-p` 대신 Docker의 `--network host`를 사용한다. 별도의 도구 네트워크 옵션은 없다. 웹앱은 `--port host`, 서버는 `--port 8090`으로 실행하면 웹앱의 `localhost:8090`에서 호스트에 공개된 서버를 사용한다. 앱 수신 포트는 변경하지 않으며 이 도구의 이미지 계약대로 8080을 사용해야 한다. host의 `base_url`과 수동 HTTP 조회는 `http://127.0.0.1:8080`을 사용하므로 호스트의 기존 8080과 충돌하지 않아야 한다.
+- **host 사용 조건:** [Docker host networking](https://docs.docker.com/engine/network/drivers/host/)은 Linux Engine 또는 Docker Desktop 4.34 이상의 Linux 컨테이너에서 지원한다. Desktop에서는 Enable host networking을 켜야 하며 Enhanced Container Isolation과 병용할 수 없다. 도구는 설정을 변경하지 않는다. 기존 `-p 127.0.0.1:...`의 루프백 전용 노출을 보장하지 않으므로 앱 바인딩과 방화벽에 주의한다.
 
 ## 확인·종료·다음 변경 반영
 
@@ -205,7 +207,7 @@ JAR 방식은 실행 호출 전에 클라이언트가 프로필 이름 또는 �
 
 ### 외부 MCP 클라이언트: 도구 직접 호출
 
-stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 호출은 `as_image`와 이번 실행의 오버레이 선택을 명시한다. MCP를 재연결하면 새 입력·반환 스키마를 확인할 수 있다.
+stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 호출은 실행 방식과 이번 실행의 오버레이 선택을 명시한다. `run_docker_webapp: true`이면 이미지 방식이므로 `as_image`는 생략하거나 true로 지정한다. 그 외에는 `as_image`로 실행 방식을 지정한다. MCP를 재연결하면 새 입력·반환 스키마를 확인할 수 있다.
 
 **오버레이를 사용하지 않는 기동:**
 

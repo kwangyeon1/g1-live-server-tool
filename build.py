@@ -42,8 +42,9 @@ _IMAGE_RECIPE_GUIDANCE = (
 _PORT_GUIDANCE = (
     "실행 전에 이번 요청의 포트 선택이 없으면 '브라우저 접속에 사용할 고정 호스트 포트가 필요한가요? "
     "필요하면 번호를 알려 주세요. 없으면 자동 배정합니다.'라고 다른 미확정 항목과 함께 한 번만 질문하세요. "
-    "번호를 답하면 port로 전달하고, 자동 배정을 선택하면 port를 생략하세요. "
-    "이미 번호나 자동 배정을 선택했다면 다시 묻지 마세요. port는 선택 인수이며 필수 입력 검사가 아닙니다."
+    "번호를 답하면 port로 전달하고, 자동 배정을 선택하면 port를 생략하세요. 호스트 네트워크를 요청한 경우에만 port='host'를 전달하세요. "
+    "이미 번호·자동 배정·host를 선택했다면 다시 묻지 마세요. port는 선택 인수이며 필수 입력 검사가 아닙니다. "
+    "host는 앱의 8080 포트를 직접 사용하며 루프백 전용 노출을 보장하지 않습니다. Docker Desktop 4.34 이상에서는 Enable host networking이 필요합니다."
 )
 
 _RUN_GUIDANCE = (
@@ -193,10 +194,12 @@ def build_and_run(
                     "CLI --run-docker-webapp과 같습니다. as_image는 생략하거나 true로 지정합니다. dockerfile을 지정하면 해당 파일을 우선 사용합니다. "
                     + _IMAGE_RECIPE_GUIDANCE
     )] = False,
-    port: Annotated[int | None, Field(
-        strict=True, ge=1, le=65535,
-        description="선택적 호스트 포트(1~65535). 지정하면 127.0.0.1:<port>:8080으로 연결하고, 생략하면 기존처럼 자동 배정합니다. 컨테이너 내부 포트는 8080으로 유지됩니다. 실행 전에 고정 포트 필요 여부를 한 번 묻고, 이미 번호나 자동 배정을 선택했다면 다시 묻지 않습니다. 자동 배정을 선택하면 이 인수를 생략합니다."
-    )] = None,
+    port: Annotated[
+        Annotated[int, Field(strict=True, ge=1, le=65535)] | Literal["host"] | None,
+        Field(description="선택적 호스트 포트: 정수 1~65535는 127.0.0.1:<port>:8080 매핑, 생략은 자동 배정, 'host'는 -p 없이 --network host입니다. "
+                          "host에서도 앱은 8080에서 수신해야 합니다. 사용자가 호스트 네트워크를 요청할 때만 선택하며 Docker Desktop에서는 Enable host networking이 필요합니다. "
+                          "실행 전 포트 선택이 없으면 한 번 묻고, 이미 선택했다면 다시 묻지 않습니다.")
+    ] = None,
 ) -> _RunResult:
     """현재 소스를 빌드하고 Docker에서 실행합니다. 선행 빌드는 필요 없습니다.
     확인된 인수는 첫 호출부터 전달하고, needs_input이면 미확정 값만 해결한 뒤 기존 인수를 유지해 재호출합니다.
@@ -257,10 +260,10 @@ def remove_container(container: Annotated[str, _CONTAINER]) -> _RemoveResult:
 
 
 def _run_image(image, port=None):
-    binding = local_server.port_binding(port)
+    networking = local_server.port_args(port)
     cid = local_server.engine("run", "-d", "--pull=never", "--label", local_server.MANAGED,
                               "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                              "-p", binding, "--", image)
+                              *networking, "--", image)
     return {"container": local_server.engine("inspect", "-f", "{{.Name}}", cid).lstrip("/")}
 
 
@@ -269,6 +272,10 @@ class _Parser(argparse.ArgumentParser):
         # argparse's message can contain raw tokens, including credentialed URLs.
         self.print_usage(sys.stderr)
         self.exit(2, "Invalid arguments. Use --help for the expected options.\n")
+
+
+def _cli_port(value):
+    return "host" if value == "host" else int(value)
 
 
 def _cli():
@@ -283,10 +290,10 @@ def _cli():
             command.add_argument("--not-root", action="store_true", help="Run the server as UID/GID 10001 instead of container root")
             command.add_argument("--as-image", action="store_true", help="Build and run the image from -f instead of exporting a JAR")
             command.add_argument("--run-docker-webapp", action="store_true", help="Build and run a supported webapp image; use -f when provided, otherwise the bundled Dockerfile.tomcat")
-            command.add_argument("--port", type=int, help="Host loopback port (1-65535); omit for Docker-assigned port, container port stays 8080")
+            command.add_argument("--port", type=_cli_port, help="Host loopback port (1-65535) or 'host' for --network host without -p; omit for automatic port assignment")
     run_image = commands.add_parser("run-image")
     run_image.add_argument("--image", required=True, help="Run an already-built local image on container port 8080")
-    run_image.add_argument("--port", type=int, help="Host loopback port (1-65535); omit for Docker-assigned port, container port stays 8080")
+    run_image.add_argument("--port", type=_cli_port, help="Host loopback port (1-65535) or 'host' for --network host without -p; omit for automatic port assignment")
     api = commands.add_parser("api")
     api.add_argument("--container", required=True, help="Exact container name returned by start")
     api.add_argument("--path", required=True, help="URL-encoded request path, optionally with a query")
