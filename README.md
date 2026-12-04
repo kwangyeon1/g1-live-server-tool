@@ -189,9 +189,13 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 > 프로파일은 'bms1'이고 서버 띄우고 로그 확인해줘.
 
-첫 `build_and_run` 호출에 `as_image` 또는 `overlay_mode`가 없으면 MCP는 빌드하지 않고 `needs_input`을 반환한다. 에이전트는 프로젝트 경로, 실행 방식, 이미지용 Dockerfile 경로, 오버레이 순서로 필요한 질문을 각각 묻고 답을 기다린다. `as_image: false`는 기존 JAR 방식, `as_image: true`는 이미지 방식이며 Tomcat에 배포하는 웹 앱에는 `as_image: true`를 권장한다. 답을 확인한 뒤 같은 도구에 선택값을 유지해 재호출한다. 두 호출 사이에 서버가 상태를 저장하지 않는다.
+사용자가 실행을 요청하면 이번 요청의 인수와 읽기 허용된 프로젝트 설정으로 명확한 값을 첫 `build_and_run` 호출부터 전달한다. 프로젝트 이름 대신 빌드 결과로 판단한다. 실행 가능한 JAR를 내보내면 `as_image: false`, CMD/ENTRYPOINT로 실행하는 이미지면 `as_image: true`다. 이미 정한 방식을 다시 승인받거나 입력 대기 응답을 받기 위해 값을 일부러 생략하지 않는다.
 
-`local-app-runner`는 특정 저장소 이름을 요구하지 않는다. 현재 기본 Dockerfile은 Java 11에서 Gradle Wrapper로 실행 가능한 Spring Boot JAR를 만드는 프로젝트용이다.
+필수 값이 부족하면 MCP는 빌드하지 않고 `needs_input`을 반환한다. 에이전트는 아직 모호한 항목만 묶어서 묻고, 재호출 시 기존 인수를 유지한다. 오버레이는 이번 요청에서 지정한 경로 또는 ‘없음’을 재사용하며, 선택하지 않았다면 질문한다. 두 호출 사이에 서버가 상태를 저장하지 않으므로 모든 인수를 다시 전달한다.
+
+초기 MCP 안내, `dockerfile` 입력 설명, 이미지 레시피 입력 대기 응답에는 동봉 `Dockerfile.tomcat`의 실제 서버 측 절대 경로와 지원 구조가 표시된다. 앱 프로젝트에 Dockerfile이 없어도 호환되는 경우 이 경로를 전달할 수 있다. 동봉 파일이 없으면 없다고 안내한다. 기본 JAR 레시피와 동봉 이미지 레시피 모두 특정 빌드 구조용이며, 모든 프로젝트에 적용하지 않는다.
+
+여러 앱은 대상별 경로와 옵션을 구분하고 확인된 의존 순서를 따른다. 보호 파일 접근 정책은 그대로 지키되, 내용을 읽을 수 없다는 이유만으로 실행 불가나 오버레이 필수를 단정하지 않는다. 알려진 필수 설정 누락이나 빌드 과정의 접근 제한만 구체적으로 확인한다. MCP 지침은 클라이언트의 승인·보호 정책을 대체하지 않는다.
 
 로그를 요청하면 MCP 기동 후 반환된 컨테이너의 로그만 조회한다. `profile`은 JAR 방식에만 주입한다. 이미지 방식은 앱 설정·오버레이를 사용한다. 환경변수 수정·자동 HTTP 확인·준비 대기는 하지 않는다.
 
@@ -213,7 +217,7 @@ stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 
 
 MCP는 `repo`, `as_image`, 오버레이 선택이 있어야 기동한다. `as_image: true`는 `dockerfile` 경로도 필수다. `needs_input`은 대화 지침이며 실제 사용자 응답을 검증하는 기능은 아니다. 값을 이미 확인한 직접 호출 클라이언트는 한 번에 실행할 수 있다.
 
-**Tomcat 웹 앱의 이미지 기동도 같은 `build_and_run`을 사용한다:**
+**실행 이미지 기동도 같은 `build_and_run`을 사용한다:**
 
 ```json
 {"repo":"C:/work/webapp","as_image":true,"dockerfile":"C:/tools/local-app-runner/Dockerfile.tomcat","overlay_mode":"none"}
