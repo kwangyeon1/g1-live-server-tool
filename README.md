@@ -75,7 +75,7 @@ $run | Select-Object image, container, state, base_url, log
 
 `Dockerfile.tomcat` 하나로 Java 8 소스를 컴파일하고 XML 등 리소스를 새 `WEB-INF/classes`에 모은 뒤 Tomcat 9의 `webapps/ROOT/`에 배치한다. 기존 `src/main/webapp/WEB-INF/classes`나 그 안의 logback 파일을 되복사하지 않는다. Buildx는 완성된 이미지를 고유 태그로 로컬 Docker에 로드하고, 서버는 그 이미지의 `catalina.sh run`으로 실행한다. JAR 내보내기나 별도의 `Dockerfile.webapp`은 필요 없다.
 
-`base_url`은 `http://127.0.0.1:<포트>`까지다. `--port`를 생략하면 자동 배정 포트, 숫자로 지정하면 해당 호스트 포트, `--port host`이면 앱 수신 포트인 8080을 사용한다. 동봉된 Tomcat 레시피는 ROOT 배포이므로 접속 URL과 `api` 요청에 앱 경로를 그대로 사용한다. 예를 들어 앱 매핑이 `/exps/security/login.do`이면 `base_url` 뒤에 그 경로를 한 번만 붙인다. `running`은 컨테이너 상태이지 앱 준비 확인이 아니다. `stop`은 컨테이너만 제거한다. 로컬 이미지는 필요 없을 때 `docker image rm <반환된 image>`로 정리한다.
+`base_url`은 `http://127.0.0.1:<포트>`까지다. `--port`를 생략하면 Docker가 배정한 포트, 숫자로 지정하면 해당 호스트 포트를 표시한다. `--port host`는 `http://127.0.0.1:<서버설정포트>`로 표시하므로 브라우저에서 실제 HTTP 포트로 바꿔 사용한다. 동봉된 Tomcat 레시피는 ROOT 배포이므로 앱 요청 경로를 그대로 붙인다. `running`은 컨테이너 상태이지 앱 준비 확인이 아니다. `stop`은 컨테이너만 제거한다. 로컬 이미지는 필요 없을 때 `docker image rm <반환된 image>`로 정리한다.
 
 Tomcat 설정은 앱의 `src/main/webapp/WEB-INF/web.xml`을 사용한다. BMS 설정을 선택하려면 `--overlay-dir`에 같은 상대 경로와 **실제 사용할 파일명**으로 설정을 둔다. `_BMS` 파일 자동 선택이나 `G1_PROFILE` 적용은 하지 않는다. 설정은 최종 이미지와 빌드 캐시에 남을 수 있으므로 비밀값이 포함된 이미지를 공유하지 않는다. 선택 사항 `--not-root`는 Tomcat을 UID/GID 10001로 실행한다.
 
@@ -132,8 +132,8 @@ uv run --script build.py build --repo "<소스 폴더 경로>"
 - **출력 계약:** `build`는 JAR만 내보내며, `start`도 기본은 JAR를 Java 11 컨테이너에서 실행한다. `start --run-docker-webapp` 또는 `start --as-image -f <Dockerfile>`은 선택한 Dockerfile을 로컬 이미지로 로드하고 그 이미지의 CMD/ENTRYPOINT를 실행한다.
 - JAR 결과는 `jars`·`log`, 이미지 결과는 `image`·`log`다. 앱 종류를 자동 판별하거나 HTTP 응답을 기다리지 않는다.
 - **고정 호스트 포트:** CLI `start`·`run-image`에 `--port 8090`, MCP `build_and_run`에 `"port": 8090`을 지정하면 `127.0.0.1:8090:8080`으로 연결한다. 생략하면 기존 `127.0.0.1::8080`을 유지해 Docker가 호스트 포트를 자동 배정한다. 범위는 1~65535이며 컨테이너 내부 포트는 바뀌지 않는다. 포트 충돌은 Docker 오류로 반환하고 다른 포트로 자동 전환하지 않는다. JAR·실행 이미지·webapp 모두 동일하다.
-- **MCP 포트 안내:** 실행 전에 이번 요청의 포트 선택이 없으면 클라이언트가 “네트워크 연결은 자동 포트 배정, 고정 포트 번호, host(호스트 네트워크 공유) 중 무엇을 사용할까요?”라고 질문한다. 고정 포트 필요 여부만 묻지 말고 host도 선택지로 제시한다. 번호를 답하면 `port`에 전달하고, 자동 배정을 선택하면 생략하며, host를 선택하면 `"port": "host"`를 전달한다. 컨테이너에서 localhost로 호스트에 공개된 서비스에 연결해야 할 때 host를 검토하되 사용자 선택 없이 자동 적용하지 않는다. host 선택 시 아래 사용 조건과 호스트 8080 충돌·노출 범위 주의를 안내한다. 초기 MCP 안내·`port` 설명에 이 지침을 제공하며, `needs_input` 응답에도 `port`가 없으면 질문 힌트를 붙인다. 서버가 포트 응답을 필수로 요구하지는 않으며 CLI의 생략 동작도 그대로다.
-- **호스트 네트워크:** CLI `--port host`, MCP `"port": "host"`는 `-p` 대신 Docker의 `--network host`를 사용한다. 별도의 도구 네트워크 옵션은 없다. 웹앱은 `--port host`, 서버는 `--port 8090`으로 실행하면 웹앱의 `localhost:8090`에서 호스트에 공개된 서버를 사용한다. 앱 수신 포트는 변경하지 않으며 이 도구의 이미지 계약대로 8080을 사용해야 한다. host의 `base_url`과 수동 HTTP 조회는 `http://127.0.0.1:8080`을 사용하므로 호스트의 기존 8080과 충돌하지 않아야 한다.
+- **MCP 포트 안내:** 실행 전에 이번 요청의 포트 선택이 없으면 클라이언트가 “네트워크 연결은 자동 포트 배정, 고정 포트 번호, host(호스트 네트워크 공유) 중 무엇을 사용할까요?”라고 질문한다. 고정 포트 필요 여부만 묻지 말고 host도 선택지로 제시한다. 번호를 답하면 `port`에 전달하고, 자동 배정을 선택하면 생략하며, host를 선택하면 `"port": "host"`를 전달한다. 컨테이너에서 localhost로 호스트에 공개된 서비스에 연결해야 할 때 host를 검토하되 사용자 선택 없이 자동 적용하지 않는다. host 선택 시 아래 사용 조건과 포트 충돌·노출 범위 주의를 안내한다. 초기 MCP 안내·`port` 설명에 이 지침을 제공하며, `needs_input` 응답에도 `port`가 없으면 질문 힌트를 붙인다. 서버가 포트 응답을 필수로 요구하지는 않으며 CLI의 생략 동작도 그대로다.
+- **호스트 네트워크:** CLI `--port host`, MCP `"port": "host"`는 `-p` 대신 Docker의 `--network host`를 사용한다. 웹앱은 `--port host`, 서버는 `--port 8090`으로 실행하면 웹앱의 `localhost:8090`에서 호스트에 공개된 서버를 사용한다. host에서는 Docker가 포트를 매핑하지 않으므로 `api`·`http_get`은 요청을 보내지 않는다. 실제 앱 포트를 확인해 직접 접속한다.
 - **host 사용 조건:** [Docker host networking](https://docs.docker.com/engine/network/drivers/host/)은 Linux Engine 또는 Docker Desktop 4.34 이상의 Linux 컨테이너에서 지원한다. Desktop에서는 Enable host networking을 켜야 하며 Enhanced Container Isolation과 병용할 수 없다. 도구는 설정을 변경하지 않는다. 기존 `-p 127.0.0.1:...`의 루프백 전용 노출을 보장하지 않으므로 앱 바인딩과 방화벽에 주의한다.
 
 ## 확인·종료·다음 변경 반영
@@ -157,7 +157,7 @@ uv run --script build.py stop --container "$($run.container)"
 
 이름은 CLI의 경우 `<repo폴더>-local-<UTC날짜시각>-<고유값>`, MCP는 `<repo폴더>-mcp-[세션ID-]<고유값>`이다. 같은 repo와 세션에서 재호출해도 별도 컨테이너가 생긴다. 이름 조각은 소문자 영숫자와 하이픈으로 정리한다. repo 경로나 도구 폴더로 대상을 자동 선택하지 않는다. 매 호출의 반환 이름을 보관한다.
 
-`api`는 선택한 컨테이너의 루프백 포트에 요청한 경로로 GET을 한 번 보내고 URL과 HTTP 상태만 반환한다. 404도 실제 응답으로 반환한다. 전체 외부 URL이나 리디렉션을 따라가지 않으며 연결 실패는 종료 사유가 아니다. 본문이 필요하면 `$run.base_url`에 경로를 붙여 브라우저나 curl로 직접 요청한다.
+`api`는 선택한 컨테이너의 루프백 포트에 요청한 경로로 GET을 한 번 보내고 URL과 HTTP 상태만 반환한다. host 네트워크 모드에서는 `api`·`http_get` 모두 요청을 보내지 않고 오류를 반환한다. 실제 앱 HTTP 포트로 직접 접속한다. 404도 실제 응답으로 반환한다. 전체 외부 URL이나 리디렉션을 따라가지 않으며 연결 실패는 종료 사유가 아니다. 본문이 필요하면 `$run.base_url`에 경로를 붙여 브라우저나 curl로 직접 요청한다.
 
 `stop`은 해당 이름에 `omp.g1server.managed=true` 라벨이 있는 컨테이너만 제거한다. 이전 버전 컨테이너는 이 라벨이 없으므로 `docker ps -a`에서 이름을 확인해 직접 관리한다. 빌드 결과와 `build.log`는 `artifacts/`에 남는다.
 

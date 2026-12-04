@@ -42,8 +42,7 @@ def _managed_id(container):
 
 def _port(cid):
     if engine("inspect", "-f", "{{.HostConfig.NetworkMode}}", cid) == "host":
-        # The runner's application port remains 8080 without Docker port mapping.
-        return 8080
+        raise RuntimeError("HTTP request not sent: host networking has no published port. Use the application's HTTP port directly.")
     binding = engine("port", cid, "8080/tcp")
     match = re.fullmatch(r"127\.0\.0\.1:(\d+)", binding)
     if not match:
@@ -100,7 +99,7 @@ def start(build, *, repo, caller, session_id=None, not_root=False, profile=None,
         jar = result["jars"][0]
         command = ("--workdir", "/tmp", "-v", f"{jar}:/opt/g1server.jar:ro",
                    "eclipse-temurin:11-jre", "java", f"-Dspring.profiles.active={profile}",
-                   "-jar", "/opt/g1server.jar", "--server.port=8080", "--server.address=0.0.0.0",
+                   "-jar", "/opt/g1server.jar", "--server.address=0.0.0.0",
                    "--server.ssl.enabled=false", "--server.servlet.context-path=/")
     cid = engine("run", "-d", "--name", name, "--label", MANAGED,
                  "--user", "10001:10001" if not_root else "0:0",
@@ -109,7 +108,7 @@ def start(build, *, repo, caller, session_id=None, not_root=False, profile=None,
     # Docker state is a snapshot, not an HTTP or application readiness check.
     try:
         state = engine("inspect", "-f", "{{.State.Status}}", cid)
-        base_url = f"http://127.0.0.1:{_port(cid)}" if state == "running" else None
+        base_url = f"http://127.0.0.1:{'<서버설정포트>' if port == 'host' else _port(cid)}" if state == "running" else None
     except RuntimeError as exc:
         raise RuntimeError(f"Container {name} was created. Inspect it with docker inspect {name}. {exc}") from None
     return {**result, "container": name, "state": state, "base_url": base_url}

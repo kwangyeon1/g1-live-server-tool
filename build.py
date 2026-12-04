@@ -46,7 +46,7 @@ _PORT_GUIDANCE = (
     "컨테이너에서 localhost로 호스트에 공개된 서비스에 연결해야 할 때 host를 검토하되, 사용자 선택 없이 자동 적용하지 마세요. "
     "번호를 답하면 port로 전달하고, 자동 배정을 선택하면 port를 생략하며, host를 선택하면 port='host'를 전달하세요. "
     "port는 선택 인수이며 필수 입력 검사가 아닙니다. "
-    "host는 -p 없이 앱의 8080 포트를 직접 사용하므로 호스트 8080 충돌과 루프백 전용 노출을 보장하지 않는 점을 안내하세요. "
+    "host는 앱의 수신 포트를 직접 사용합니다. base_url의 <서버설정포트>는 실제 HTTP 포트로 바꿔 안내하세요(모르면 그대로 표시). "
     "Docker Desktop 4.34 이상에서는 Enable host networking이 필요하며 도구가 설정을 변경하지 않습니다."
 )
 
@@ -97,7 +97,7 @@ class _BuildResult(BaseModel):
 class _StartedContainer(_BuildResult):
     container: str = Field(description="로그 조회, 수동 HTTP 호출, 제거에 사용할 정확한 컨테이너 이름.")
     state: str = Field(description="기동 직후 Docker 상태. running은 앱이 준비됐음을 뜻하지 않습니다.")
-    base_url: str | None = Field(description="실행 중인 컨테이너의 루프백 HTTP 주소. 실행 중이 아니면 null이며 앱 준비를 보장하지 않습니다.")
+    base_url: str | None = Field(description="루프백 HTTP 주소. host 모드의 <서버설정포트>는 실제 포트가 아닌 표기입니다. 실행 중이 아니면 null이며 앱 준비를 보장하지 않습니다.")
 
 
 class _StartedImage(BaseModel):
@@ -105,7 +105,7 @@ class _StartedImage(BaseModel):
     log: str = Field(description="로컬 빌드 로그 파일 경로. 앱 실행 로그가 아닙니다.")
     container: str = Field(description="로그 조회, 수동 HTTP 호출, 제거에 사용할 정확한 컨테이너 이름.")
     state: str = Field(description="기동 직후 Docker 상태. running은 앱이 준비됐음을 뜻하지 않습니다.")
-    base_url: str | None = Field(description="실행 중인 컨테이너의 루프백 HTTP 주소. 동봉 실행 이미지 레시피는 ROOT 배포이므로 별도 컨텍스트 접두사 없이 앱 요청 경로를 붙입니다.")
+    base_url: str | None = Field(description="루프백 HTTP 주소. host 모드의 <서버설정포트>는 실제 포트가 아닌 표기입니다. 동봉 레시피는 ROOT 배포이므로 앱 요청 경로를 그대로 붙입니다.")
 
 
 class _NeedsInput(BaseModel):
@@ -200,7 +200,7 @@ def build_and_run(
     port: Annotated[
         Annotated[int, Field(strict=True, ge=1, le=65535)] | Literal["host"] | None,
         Field(description="선택적 호스트 포트: 정수 1~65535는 127.0.0.1:<port>:8080 매핑, 생략은 자동 배정, 'host'는 -p 없이 --network host입니다. "
-                          "host에서도 앱은 8080에서 수신해야 합니다. 사용자가 호스트 네트워크를 요청할 때만 선택하며 Docker Desktop에서는 Enable host networking이 필요합니다. "
+                          "host에서는 앱의 HTTP 포트를 알 수 없습니다. 사용자가 호스트 네트워크를 요청할 때만 선택하며 Docker Desktop에서는 Enable host networking이 필요합니다. "
                           "실행 전 포트 선택이 없으면 자동 배정·고정 포트 번호·host(호스트 네트워크 공유)를 모두 제시해 질문합니다. host를 자동 적용하지 않습니다.")
     ] = None,
 ) -> _RunResult:
@@ -256,7 +256,8 @@ def http_get(
     container: Annotated[str, _CONTAINER],
     path: Annotated[str, Field(description="/로 시작하는 URL 인코딩된 요청 경로(예: /health?detail=1). 전체 URL과 fragment는 허용하지 않습니다.")],
 ) -> _HttpResult:
-    """지정한 컨테이너에 수동 GET을 한 번 보내 요청 URL과 HTTP 상태를 반환합니다. 응답 본문은 반환하지 않습니다."""
+    """지정한 컨테이너에 수동 GET을 한 번 보내 요청 URL과 HTTP 상태를 반환합니다. 응답 본문은 반환하지 않습니다.
+    host 네트워크 모드에서는 요청을 보내지 않고 오류를 반환합니다. 실제 앱 HTTP 포트로 직접 접속하세요."""
     return _HttpResult.model_validate(local_server.call_api(container, path))
 
 
