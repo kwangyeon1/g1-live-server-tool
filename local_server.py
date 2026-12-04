@@ -74,7 +74,14 @@ def stop(container):
     return {"stopped": bool(cid), "container": container}
 
 
-def start(build, *, repo, caller, session_id=None, not_root=False, profile=None, as_image=False):
+def port_binding(port=None):
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        raise ValueError("port must be an integer between 1 and 65535.")
+    return f"127.0.0.1:{port if port is not None else ''}:8080"
+
+
+def start(build, *, repo, caller, session_id=None, not_root=False, profile=None, as_image=False, port=None):
+    binding = port_binding(port)
     if not as_image:
         if profile is None:
             profile = os.environ.get("G1_PROFILE", "local")
@@ -92,7 +99,7 @@ def start(build, *, repo, caller, session_id=None, not_root=False, profile=None,
                    "--server.ssl.enabled=false", "--server.servlet.context-path=/")
     cid = engine("run", "-d", "--name", name, "--label", MANAGED,
                  "--user", "10001:10001" if not_root else "0:0",
-                 "--cap-drop=ALL", "--security-opt=no-new-privileges", "-p", "127.0.0.1::8080",
+                 "--cap-drop=ALL", "--security-opt=no-new-privileges", "-p", binding,
                  *command, timeout=240)
     # Docker state is a snapshot, not an HTTP or application readiness check.
     try:

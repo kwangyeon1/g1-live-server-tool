@@ -63,12 +63,12 @@ cd g1-live-server-tool
 uv run --script build.py start --help
 ```
 
-### Tomcat 웹 앱: 이미지 빌드 후 실행
+### webapp: 전용 옵션으로 이미지 빌드 후 실행
 
-도구 폴더에서 기존 `start`에 `--as-image`와 이미지용 `-f`를 붙인다. `--repo`에는 Eclipse 워크스페이스가 아니라 `src/main`이 있는 앱 루트를 지정한다.
+동봉 레시피의 지원 구조에 맞는 webapp은 `start --run-docker-webapp`을 사용할 수 있다. `-f`를 생략하면 동봉 `Dockerfile.tomcat`을 선택하고, 지정하면 해당 파일을 우선 사용한다. `--run-docker-webapp`은 이미지 실행을 포함하므로 `--as-image`는 따로 필요 없지만 함께 지정해도 된다. 기존 `-f .\Dockerfile.tomcat --as-image` 방식도 그대로 사용할 수 있고 여기에 `--run-docker-webapp`을 추가해도 된다. `--repo`에는 `src/main`이 있는 앱 루트를 지정한다. 일반 이미지의 `--as-image -f <Dockerfile>`을 webapp으로 자동 전환하지 않는다.
 
 ```powershell
-$run = uv run --script build.py start --repo 'C:\work\webapp' -f .\Dockerfile.tomcat --as-image | ConvertFrom-Json
+$run = uv run --script build.py start --repo 'C:\work\webapp' --run-docker-webapp | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Tomcat 기동 실패: 오류에 표시된 빌드 로그를 확인하세요.' }
 $run | Select-Object image, container, state, base_url, log
 ```
@@ -83,7 +83,7 @@ Tomcat 설정은 앱의 `src/main/webapp/WEB-INF/web.xml`을 사용한다. BMS �
 
 ### 다른 Dockerfile로 실행하기
 
-JAR 방식은 `start -f`로 다른 Dockerfile을 선택해도 최종 단계가 루트에 실행 가능한 JAR 하나를 내보내야 한다. Tomcat 같은 실행 이미지는 `start -f <Dockerfile> --as-image`로 선택한다. 파일명으로 실행 방식을 자동 판단하지 않는다.
+JAR 방식은 `start -f`로 다른 Dockerfile을 선택해도 최종 단계가 루트에 실행 가능한 JAR 하나를 내보내야 한다. 실행 이미지는 `start -f <Dockerfile> --as-image`로 선택하며 `Dockerfile.tomcat`도 직접 지정할 수 있다. webapp용 `--run-docker-webapp`을 추가해도 지정한 `-f`를 우선 사용한다.
 
 **Windows (PowerShell)**
 ```powershell
@@ -126,11 +126,13 @@ uv run --script build.py build --repo "<소스 폴더 경로>"
 
 ### 빌드 옵션
 
-- `--repo`는 기본 빌드 컨텍스트다. 기본은 도구의 JAR용 `Dockerfile`이며 repo의 레시피를 자동 선택하지 않는다. `start --as-image`는 이미지용 `-f/--file`이 필수다. 옵션의 상대 경로는 실행 폴더 기준이다.
+- `--repo`는 기본 빌드 컨텍스트다. 기본은 도구의 JAR용 `Dockerfile`이며 repo의 레시피를 자동 선택하지 않는다. `start --run-docker-webapp`은 `-f`를 우선 사용하고 생략하면 동봉 `Dockerfile.tomcat`을 선택한다. 다른 이미지의 `start --as-image`는 이미지용 `-f/--file`이 필수다. 옵션의 상대 경로는 실행 폴더 기준이다.
 - `--overlay-dir`는 선택 사항이다. `-f`로 지정한 Dockerfile에서도 오버레이를 적용하려면 소스 복사 뒤 `COPY --from=overrides --chown=10001:10001 / /work/`를 추가한다.
 - 컨텍스트에는 미커밋·미추적 파일도 포함될 수 있다. 소스 폴더의 `.dockerignore`로 불필요한 파일을 제외한다. Tomcat 레시피는 기존 `WEB-INF/classes`를 복사하지 않는다. `.gitignore`는 Docker에 적용되지 않는다.
-- **출력 계약:** `build`는 JAR만 내보내며, `start`도 기본은 JAR를 Java 11 컨테이너에서 실행한다. `start --as-image`는 지정한 Dockerfile을 로컬 이미지로 로드하고 그 이미지의 CMD/ENTRYPOINT를 실행한다.
+- **출력 계약:** `build`는 JAR만 내보내며, `start`도 기본은 JAR를 Java 11 컨테이너에서 실행한다. `start --run-docker-webapp` 또는 `start --as-image -f <Dockerfile>`은 선택한 Dockerfile을 로컬 이미지로 로드하고 그 이미지의 CMD/ENTRYPOINT를 실행한다.
 - JAR 결과는 `jars`·`log`, 이미지 결과는 `image`·`log`다. 앱 종류를 자동 판별하거나 HTTP 응답을 기다리지 않는다.
+- **고정 호스트 포트:** CLI `start`·`run-image`에 `--port 8090`, MCP `build_and_run`에 `"port": 8090`을 지정하면 `127.0.0.1:8090:8080`으로 연결한다. 생략하면 기존 `127.0.0.1::8080`을 유지해 Docker가 호스트 포트를 자동 배정한다. 범위는 1~65535이며 컨테이너 내부 포트는 바뀌지 않는다. 포트 충돌은 Docker 오류로 반환하고 다른 포트로 자동 전환하지 않는다. JAR·실행 이미지·webapp 모두 동일하다.
+- **MCP 포트 안내:** 실행 전에 클라이언트가 고정 호스트 포트가 필요한지 한 번 묻는다. 번호를 답하면 `port`에 전달하고, 자동 배정을 선택하면 생략한다. 초기 MCP 안내·`port` 설명에 이 지침을 제공하며, `needs_input` 응답에도 `port`가 없으면 질문 힌트를 붙인다. 이미 번호나 자동 배정을 선택했다면 다시 묻지 않는다. 서버가 포트 응답을 필수로 요구하지는 않으며 CLI의 생략 동작도 그대로다.
 
 ## 확인·종료·다음 변경 반영
 
@@ -193,11 +195,13 @@ docker cp "${container}:/e-commerce-prod/logs/g1logis-express-server1" .\app-log
 
 필수 값이 부족하면 MCP는 빌드하지 않고 `needs_input`을 반환한다. 에이전트는 아직 모호한 항목만 묶어서 묻고, 재호출 시 기존 인수를 유지한다. 오버레이는 이번 요청에서 지정한 경로 또는 ‘없음’을 재사용하며, 선택하지 않았다면 질문한다. 두 호출 사이에 서버가 상태를 저장하지 않으므로 모든 인수를 다시 전달한다.
 
-초기 MCP 안내, `dockerfile` 입력 설명, 이미지 레시피 입력 대기 응답에는 동봉 `Dockerfile.tomcat`의 실제 서버 측 절대 경로와 지원 구조가 표시된다. 앱 프로젝트에 Dockerfile이 없어도 호환되는 경우 이 경로를 전달할 수 있다. 동봉 파일이 없으면 없다고 안내한다. 기본 JAR 레시피와 동봉 이미지 레시피 모두 특정 빌드 구조용이며, 모든 프로젝트에 적용하지 않는다.
+webapp 전용 옵션은 `run_docker_webapp: true`다(CLI는 `start --run-docker-webapp`). `dockerfile`을 생략하면 동봉 `Dockerfile.tomcat`을 선택하고, 지정하면 해당 파일을 우선 사용한다. 초기 MCP 안내와 `run_docker_webapp` 입력 설명에는 동봉 파일의 실제 서버 측 경로와 지원 구조가 표시된다. 기존 `as_image: true`와 `dockerfile` 경로 방식도 사용할 수 있으며 webapp 옵션을 추가해도 된다. `run_docker_webapp: true`는 이미지 실행을 포함하므로 `as_image`는 생략하거나 true로 지정한다. 일반 이미지에 webapp 옵션을 자동 적용하지 않는다. 기본 JAR 레시피와 동봉 webapp 레시피 모두 특정 빌드 구조용이며, 모든 프로젝트에 적용하지 않는다.
 
 여러 앱은 대상별 경로와 옵션을 구분하고 확인된 의존 순서를 따른다. 보호 파일 접근 정책은 그대로 지키되, 내용을 읽을 수 없다는 이유만으로 실행 불가나 오버레이 필수를 단정하지 않는다. 알려진 필수 설정 누락이나 빌드 과정의 접근 제한만 구체적으로 확인한다. MCP 지침은 클라이언트의 승인·보호 정책을 대체하지 않는다.
 
 로그를 요청하면 MCP 기동 후 반환된 컨테이너의 로그만 조회한다. `profile`은 JAR 방식에만 주입한다. 이미지 방식은 앱 설정·오버레이를 사용한다. 환경변수 수정·자동 HTTP 확인·준비 대기는 하지 않는다.
+
+JAR 방식은 실행 호출 전에 클라이언트가 프로필 이름 또는 기본값 사용 여부를 묻는다. 이름을 지정하면 기존 `profile`에 전달하고, 기본값 사용을 선택하면 생략한다. 이미 답한 선택은 다시 묻지 않는다. 기본값은 MCP 서버 프로세스의 `G1_PROFILE`, 없으면 `local`이다. 서버가 프로필 질문을 강제하지는 않는다. 이미지 방식에서는 `profile`을 보내지 않으며 앱 설정·오버레이로 환경을 선택한다. CLI의 환경변수 사용 방식은 바뀌지 않는다.
 
 ### 외부 MCP 클라이언트: 도구 직접 호출
 
@@ -215,12 +219,24 @@ stdio 명령 `uv run --script <build.py 절대 경로>`를 등록한다. 직접 
 {"repo":"C:/workspace/e-commerce-daemon","as_image":false,"profile":"bms1","overlay_mode":"directory","overlay_dir":"C:/local/daemonConfigDir"}
 ```
 
-MCP는 `repo`, `as_image`, 오버레이 선택이 있어야 기동한다. `as_image: true`는 `dockerfile` 경로도 필수다. `needs_input`은 대화 지침이며 실제 사용자 응답을 검증하는 기능은 아니다. 값을 이미 확인한 직접 호출 클라이언트는 한 번에 실행할 수 있다.
+MCP는 프로젝트 경로, 실행 방식, 오버레이 선택이 있어야 기동한다. JAR의 `profile`은 선택 인수이며 질문 여부는 클라이언트 지침으로 관리한다. 이미지 실행에는 `run_docker_webapp: true` 또는 `as_image: true`와 별도 `dockerfile`이 필요하다. `needs_input`은 실제 사용자 응답을 검증하는 기능은 아니다. 값을 이미 확인한 직접 호출 클라이언트는 한 번에 실행할 수 있다.
 
-**실행 이미지 기동도 같은 `build_and_run`을 사용한다:**
+**지원 구조에 맞는 webapp은 전용 레시피를 선택한다:**
 
 ```json
-{"repo":"C:/work/webapp","as_image":true,"dockerfile":"C:/tools/local-app-runner/Dockerfile.tomcat","overlay_mode":"none"}
+{"repo":"C:/work/webapp","run_docker_webapp":true,"overlay_mode":"none"}
+```
+
+**다른 실행 이미지는 별도 레시피를 지정한다:**
+
+```json
+{"repo":"C:/work/app","as_image":true,"dockerfile":"C:/work/app/Dockerfile","overlay_mode":"none"}
+```
+
+**JAR 프로필을 기본값으로 사용하겠다고 답했다면 `profile`을 생략한다:**
+
+```json
+{"repo":"C:/work/service","as_image":false,"overlay_mode":"none"}
 ```
 
 외부 DB·앱 설정이나 현재 소스의 컴파일 보정이 필요하면 확인된 `overlay_dir`과 `overlay_mode: "directory"`를 사용한다. `as_image`는 이미지 기동 선택일 뿐 앱 설정·소스를 자동 수정하지 않는다.

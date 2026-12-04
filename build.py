@@ -31,22 +31,36 @@ class _BuildMCP(FastMCP):
 
 _IMAGE_RECIPE = ROOT / "Dockerfile.tomcat"
 _IMAGE_RECIPE_GUIDANCE = (
-    f"동봉 실행 이미지 레시피의 MCP 서버 측 절대 경로: {_IMAGE_RECIPE}. "
+    f"webapp 전용 동봉 레시피: {_IMAGE_RECIPE}. "
     "Java 8 소스(src/main/java), 리소스(src/main/resources), 웹 파일(src/main/webapp), "
     "의존 라이브러리(src/main/webapp/WEB-INF/lib)가 있는 웹 아카이브 구조용입니다. "
     "ROOT 배포 및 기본 root 실행용이며 다른 구조에 범용으로 적용하지 마세요. "
-    "프로젝트에 Dockerfile이 없어도 이 경로를 dockerfile에 전달할 수 있습니다."
+    "이 구조에는 MCP run_docker_webapp=true 또는 CLI --run-docker-webapp을 사용하세요. dockerfile을 지정하면 해당 경로를 우선 사용하고 생략하면 동봉 파일을 선택합니다."
     if _IMAGE_RECIPE.is_file()
-    else "이 MCP 설치에는 동봉 실행 이미지 레시피가 없습니다. 프로젝트의 실행 이미지용 Dockerfile 경로를 확인하세요."
+    else "이 설치에는 webapp 전용 동봉 레시피가 없습니다. as_image=true와 실행 이미지용 dockerfile 경로를 사용하세요."
 )
+_PORT_GUIDANCE = (
+    "실행 전에 이번 요청의 포트 선택이 없으면 '브라우저 접속에 사용할 고정 호스트 포트가 필요한가요? "
+    "필요하면 번호를 알려 주세요. 없으면 자동 배정합니다.'라고 다른 미확정 항목과 함께 한 번만 질문하세요. "
+    "번호를 답하면 port로 전달하고, 자동 배정을 선택하면 port를 생략하세요. "
+    "이미 번호나 자동 배정을 선택했다면 다시 묻지 마세요. port는 선택 인수이며 필수 입력 검사가 아닙니다."
+)
+
 _RUN_GUIDANCE = (
     "사용자가 빌드·실행을 요청한 대상에 build_and_run을 사용하세요. 별도 선행 빌드는 필요 없습니다. "
     "명시된 실행 요청에 일반적인 실행 허가를 다시 묻지 않되 클라이언트의 승인·보호 정책을 우회하지 마세요. "
     "프로젝트 이름이나 프레임워크 이름이 아니라 소스 구조와 빌드·실행 설정으로 방식을 판단하세요. "
     "실행 가능한 JAR를 내보내는 빌드는 as_image: false, CMD/ENTRYPOINT로 실행하는 이미지는 as_image: true입니다. "
-    "이번 요청에 명시된 값과 읽기 허용된 설정으로 명확한 repo, as_image, dockerfile을 채워 호출하세요. "
+    "이번 요청에 명시된 값과 읽기 허용된 설정으로 명확한 repo, as_image, run_docker_webapp, dockerfile을 채워 호출하세요. "
+    "webapp 구조가 동봉 레시피 조건에 맞을 때만 run_docker_webapp=true를 안내하세요. 이 옵션은 이미지 실행을 포함합니다. "
+    "run_docker_webapp=true는 선택 옵션입니다. as_image=true와 dockerfile을 직접 지정하는 기존 방식도 사용할 수 있습니다. "
+    "다른 실행 이미지는 as_image=true와 dockerfile 경로를 사용하세요. "
     "확인된 값을 일부러 생략하거나 다시 승인받지 말고, 여러 방식이 가능해 판단이 불명확할 때만 질문하세요. "
     "오버레이는 이번 요청에서 지정한 경로 또는 사용하지 않겠다는 답을 재사용하고, 선택이 없으면 질문하세요. "
+    "JAR 방식은 실행 호출 전에 프로필 선택이 없으면 사용자에게 이름 또는 기본값 사용 여부를 질문하세요. "
+    "이름을 답하면 profile에 전달하고, 기본값 사용을 답하면 profile을 생략하세요. "
+    "생략 시 MCP 서버 프로세스의 G1_PROFILE, 없으면 local을 사용하며 서버가 프로필 질문을 강제하지는 않습니다. "
+    "이번 요청에서 이름이나 기본값 사용을 이미 선택했다면 다시 묻지 마세요. 이미지 방식은 profile을 보내지 말고 앱 설정·오버레이로 환경을 선택하세요. "
     "needs_input은 실행 실패가 아니라 미확정 입력입니다. 반환된 질문 중 아직 해결되지 않은 항목만 묶어서 물으세요. "
     "재호출 시 확인된 인수를 모두 유지하세요. overlay_mode='none'이면 overlay_dir를 빼고, "
     "'directory'이면 확인된 overlay_dir를 전달하세요. 취소하면 실행하지 마세요. "
@@ -62,11 +76,11 @@ _RUN_GUIDANCE = (
 
 MCP = _BuildMCP(
     "local-app-runner",
-    instructions="산출물만 필요하면 build_artifact를 사용하세요. " + _RUN_GUIDANCE,
+    instructions="산출물만 필요하면 build_artifact를 사용하세요. " + _RUN_GUIDANCE + " " + _PORT_GUIDANCE,
 )
 
 _REPO = Field(description="Git URL이 아닌 로컬 소스 폴더의 경로. 현재 앱 프로젝트가 명확하면 그 루트 절대 경로를 전달합니다.")
-_DOCKERFILE = Field(description="MCP 서버에서 접근 가능한 Dockerfile 경로. JAR 방식(및 build_artifact)은 루트에 실행 가능한 JAR 하나를 출력해야 합니다. as_image=true이면 CMD/ENTRYPOINT가 있는 실행 이미지 레시피가 필수입니다. " + _IMAGE_RECIPE_GUIDANCE)
+_DOCKERFILE = Field(description="MCP 서버에서 접근 가능한 Dockerfile 경로. JAR 방식(및 build_artifact)은 루트에 실행 가능한 JAR 하나를 출력해야 합니다. 실행 이미지 레시피는 CMD/ENTRYPOINT가 있어야 합니다. run_docker_webapp=true에서도 지정한 경로가 우선이며, 생략하면 동봉 Dockerfile.tomcat을 사용합니다.")
 _OVERLAY = Field(description="빌드 시 추가·교체할 파일을 repo와 같은 상대 경로로 배치한 로컬 폴더. 실행 컨테이너 마운트가 아닙니다.")
 _CONTAINER = Field(description="build_and_run이 반환한 관리 컨테이너의 정확한 이름. repo 경로나 컨테이너 ID가 아닙니다.")
 
@@ -138,12 +152,23 @@ def build_artifact(
     return _BuildResult.model_validate(_build(repo, dockerfile, overlay_dir))
 
 
-def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None, as_image=False):
+def _start_recipe(dockerfile, run_docker_webapp):
+    if dockerfile is not None or not run_docker_webapp:
+        return dockerfile
+    if not _IMAGE_RECIPE.is_file():
+        raise ValueError("The bundled webapp recipe is missing; supply a dockerfile.")
+    return str(_IMAGE_RECIPE)
+
+
+def _start(repo, *, caller, dockerfile=None, overlay_dir=None, session_id=None, not_root=False, profile=None, as_image=False, run_docker_webapp=False, port=None):
+    dockerfile = _start_recipe(dockerfile, run_docker_webapp)
+    if run_docker_webapp:
+        as_image = True
     if as_image and dockerfile is None:
         raise ValueError("Image mode requires a dockerfile path (CLI: -f/--file).")
     output = load_image if as_image else export_jar
     return local_server.start(lambda: _build(repo, dockerfile, overlay_dir, output=output), repo=repo, caller=caller,
-                              session_id=session_id, not_root=not_root, profile=profile, as_image=as_image)
+                              session_id=session_id, not_root=not_root, profile=profile, as_image=as_image, port=port)
 
 
 @MCP.tool(title="빌드 후 실행", annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False), structured_output=True)
@@ -153,7 +178,7 @@ def build_and_run(
     dockerfile: Annotated[str | None, _DOCKERFILE] = None,
     session_id: Annotated[str | None, Field(description="컨테이너 이름에 넣을 공개 가능한 클라이언트 세션 식별자. 모르면 생략합니다.")] = None,
     overlay_dir: Annotated[str | None, _OVERLAY] = None,
-    profile: Annotated[str | None, Field(description="JAR 실행용 환경 이름. 생략 시 G1_PROFILE 또는 local입니다. 이미지 방식에서는 주입하지 않으므로 앱 설정 또는 오버레이로 지정합니다.")] = None,
+    profile: Annotated[str | None, Field(description="JAR 실행용 환경 이름. 실행 전 사용자에게 이름 또는 기본값 사용 여부를 묻고, 이름은 이 인수로 전달합니다. 기본값 사용을 선택하면 생략하며 MCP 서버 프로세스의 G1_PROFILE, 없으면 local을 사용합니다. 이미 답한 선택은 다시 묻지 않습니다. 이미지 방식에서는 사용하지 않습니다.")] = None,
     overlay_mode: Annotated[Literal["none", "directory"] | None, Field(
         description="생략하면 needs_input과 질문만 반환하며 빌드하지 않습니다. none은 오버레이 없이 실행(overlay_dir 생략), "
                     "directory는 이번 실행에 확인된 overlay_dir를 적용합니다."
@@ -161,7 +186,16 @@ def build_and_run(
     as_image: Annotated[bool | None, Field(
         description="실행 가능한 JAR를 내보내는 빌드는 as_image: false, CMD/ENTRYPOINT로 실행하는 이미지는 as_image: true입니다. "
                     "사용자 요청과 확인된 빌드 구조로 명확하면 지정하고, 불명확하면 생략해 needs_input을 받습니다. "
-                    "이미지 방식은 실행 이미지용 dockerfile 경로가 필수이며 JAR용 profile을 주입하지 않습니다."
+                    "webapp 실행은 run_docker_webapp=true로 선택할 수도 있습니다. 다른 이미지는 dockerfile이 필수이며 JAR용 profile을 주입하지 않습니다."
+    )] = None,
+    run_docker_webapp: Annotated[bool, Field(
+        description="true이면 webapp 이미지를 빌드하고 실행합니다. dockerfile을 생략하면 동봉 Dockerfile.tomcat을 사용합니다. "
+                    "CLI --run-docker-webapp과 같습니다. as_image는 생략하거나 true로 지정합니다. dockerfile을 지정하면 해당 파일을 우선 사용합니다. "
+                    + _IMAGE_RECIPE_GUIDANCE
+    )] = False,
+    port: Annotated[int | None, Field(
+        strict=True, ge=1, le=65535,
+        description="선택적 호스트 포트(1~65535). 지정하면 127.0.0.1:<port>:8080으로 연결하고, 생략하면 기존처럼 자동 배정합니다. 컨테이너 내부 포트는 8080으로 유지됩니다. 실행 전에 고정 포트 필요 여부를 한 번 묻고, 이미 번호나 자동 배정을 선택했다면 다시 묻지 않습니다. 자동 배정을 선택하면 이 인수를 생략합니다."
     )] = None,
 ) -> _RunResult:
     """현재 소스를 빌드하고 Docker에서 실행합니다. 선행 빌드는 필요 없습니다.
@@ -169,6 +203,13 @@ def build_and_run(
     자동 HTTP 확인은 하지 않습니다. 후속 작업에는 성공 응답의 container 이름을 사용합니다."""
     if overlay_mode == "none" and overlay_dir is not None:
         raise ValueError("Omit overlay_dir when overlay_mode is 'none'.")
+    if run_docker_webapp:
+        if as_image is False:
+            raise ValueError("run_docker_webapp requires image mode; omit as_image or set it to true.")
+        as_image = True
+    recipe = _start_recipe(dockerfile, run_docker_webapp)
+    if as_image is True and profile is not None:
+        raise ValueError("Image mode uses application settings or overlays, not profile.")
     questions = {}
     if not repo or not repo.strip():
         questions["repo"] = "실행할 프로젝트의 로컬 루트 경로가 필요합니다. 현재 요청에서 대상이 명확하면 해당 절대 경로를 전달해 주세요."
@@ -177,8 +218,12 @@ def build_and_run(
             "빌드 결과가 실행 가능한 JAR이면 as_image: false, 실행 이미지이면 as_image: true입니다. "
             "확인된 빌드·실행 설정으로 판단하고, 불명확하면 사용자에게 사용할 방식을 질문해 주세요."
         )
-    if as_image is True and not (dockerfile or "").strip():
-        questions["dockerfile"] = "실행 이미지용 Dockerfile 경로가 필요합니다. " + _IMAGE_RECIPE_GUIDANCE
+    if as_image is True and not (recipe or "").strip():
+        questions["dockerfile"] = (
+            "실행 이미지용 Dockerfile의 로컬 절대 경로를 입력해 주세요. "
+            "동봉 레시피 조건에 맞는 webapp이면 run_docker_webapp=true로 선택해 동봉 파일을 사용할 수도 있습니다. "
+            + _IMAGE_RECIPE_GUIDANCE
+        )
     if overlay_mode is None or (overlay_mode == "directory" and not (overlay_dir or "").strip()):
         questions["overlay_dir"] = (
             "프로젝트 파일 일부를 덮어쓰려면, 원본과 같은 디렉터리 구조로 파일을 모아 둔 폴더 경로를 입력해 주세요. "
@@ -188,10 +233,12 @@ def build_and_run(
         return _RunResult.model_validate({
             "status": "needs_input",
             "questions": questions,
-            "instructions": "아직 빌드하거나 실행하지 않았습니다. " + _RUN_GUIDANCE,
+            "instructions": "아직 빌드하거나 실행하지 않았습니다. " + _RUN_GUIDANCE
+                            + (" " + _PORT_GUIDANCE if port is None else ""),
         })
     return _RunResult.model_validate(_start(repo, caller="mcp", session_id=session_id, not_root=not_root,
-                                            dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile, as_image=as_image))
+                                            dockerfile=dockerfile, overlay_dir=overlay_dir, profile=profile,
+                                            as_image=as_image, run_docker_webapp=run_docker_webapp, port=port))
 
 
 @MCP.tool(title="HTTP 상태 조회", annotations=ToolAnnotations(readOnlyHint=False), structured_output=True)
@@ -209,10 +256,11 @@ def remove_container(container: Annotated[str, _CONTAINER]) -> _RemoveResult:
     return _RemoveResult.model_validate(local_server.stop(container))
 
 
-def _run_image(image):
+def _run_image(image, port=None):
+    binding = local_server.port_binding(port)
     cid = local_server.engine("run", "-d", "--pull=never", "--label", local_server.MANAGED,
                               "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                              "-p", "127.0.0.1::8080", "--", image)
+                              "-p", binding, "--", image)
     return {"container": local_server.engine("inspect", "-f", "{{.Name}}", cid).lstrip("/")}
 
 
@@ -234,7 +282,11 @@ def _cli():
         if name == "start":
             command.add_argument("--not-root", action="store_true", help="Run the server as UID/GID 10001 instead of container root")
             command.add_argument("--as-image", action="store_true", help="Build and run the image from -f instead of exporting a JAR")
-    commands.add_parser("run-image").add_argument("--image", required=True, help="Run an already-built local image on container port 8080")
+            command.add_argument("--run-docker-webapp", action="store_true", help="Build and run a supported webapp image; use -f when provided, otherwise the bundled Dockerfile.tomcat")
+            command.add_argument("--port", type=int, help="Host loopback port (1-65535); omit for Docker-assigned port, container port stays 8080")
+    run_image = commands.add_parser("run-image")
+    run_image.add_argument("--image", required=True, help="Run an already-built local image on container port 8080")
+    run_image.add_argument("--port", type=int, help="Host loopback port (1-65535); omit for Docker-assigned port, container port stays 8080")
     api = commands.add_parser("api")
     api.add_argument("--container", required=True, help="Exact container name returned by start")
     api.add_argument("--path", required=True, help="URL-encoded request path, optionally with a query")
